@@ -1,0 +1,104 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "com.scoremate.app"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.scoremate.app"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        // 스코어메이트 버전 (저장소 맨 위 VERSION 파일, 예: 3.8 → 코드 380)
+        def smVersion = new File(rootDir, '../../VERSION').text.trim()
+        versionName smVersion
+        versionCode((smVersion.tokenize('.')[0] as int) * 100 + (smVersion.tokenize('.')[1] as int) * 10)
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters 'arm64-v8a' } // 64비트 휴대폰·태블릿용 (2017년 이후 기기 대부분, 앱 크기 절약)
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    buildFeatures { buildConfig true }
+    // 서명 열쇠 두 가지
+    //  · personal: 직접 설치하는 APK용 (어느 컴퓨터에서 빌드해도 같은 열쇠라 새 버전을 덮어 설치할 수 있어요. 공개 저장소에는 올리지 않아요)
+    //  · play: 구글 플레이 업로드용 — play-signing.properties(같은 폴더)에 열쇠 위치·비밀번호. 절대 공유하지 마세요
+    def personalKs = file('scoremate-personal.keystore')
+    def playProps = new Properties()
+    def playPropsFile = file('../play-signing.properties')
+    if (playPropsFile.exists()) playPropsFile.withInputStream { playProps.load(it) }
+    signingConfigs {
+        if (personalKs.exists()) {
+            personal {
+                storeFile personalKs
+                storePassword 'scoremate'
+                keyAlias 'scoremate'
+                keyPassword 'scoremate'
+            }
+        }
+        if (playProps['storeFile']) {
+            play {
+                storeFile new File(playPropsFile.parentFile, playProps['storeFile'])
+                storePassword playProps['storePassword']
+                keyAlias playProps['keyAlias']
+                keyPassword playProps['keyPassword']
+            }
+        }
+    }
+    // 두 종류로 만들기
+    //  · direct: 지금처럼 APK를 직접 설치 (유튜브 틀면서 받아 적기 포함)
+    //  · play:   구글 플레이용 AAB (유튜브 받아 적기·화면 녹화 권한 빼고)
+    flavorDimensions = ['store']
+    productFlavors {
+        direct {
+            dimension 'store'
+            buildConfigField 'boolean', 'YT_CAPTURE', 'true'
+            signingConfig personalKs.exists() ? signingConfigs.personal : signingConfigs.debug // 열쇠가 없으면 디버그 서명
+        }
+        play {
+            dimension 'store'
+            buildConfigField 'boolean', 'YT_CAPTURE', 'false'
+            if (playProps['storeFile']) signingConfig signingConfigs.play
+        }
+    }
+    buildTypes {
+        debug {
+            if (personalKs.exists()) signingConfig signingConfigs.personal
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    // 오선 악보 인식 모델을 폰의 여러 코어로 계산
+    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.32.0"
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

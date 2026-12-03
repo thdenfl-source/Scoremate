@@ -1,0 +1,25 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# 서명 열쇠 — 절대 공개 저장소에 올리지 않아요
+*.jks
+*.keystore
+*.p12
+play-signing.properties
+
+# 빌드 결과물 (다시 만들 수 있음)
+*.apk
+*.aab
+mobile/node_modules/
+mobile/www/
+mobile/.cache/
+mobile/android/app/build/
+mobile/android/build/
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/android/app/src/main/assets/public/
+mobile/android/capacitor-cordova-android-plugins/build/
+mobile/ios/App/App/public/
+mobile/ios/App/Pods/

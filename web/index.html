@@ -1,0 +1,847 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>스코어메이트</title>
+<link rel="stylesheet" href="css/app.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/favicon.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="theme-color" content="#2563eb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="스코어메이트">
+</head>
+<body>
+<header class="topbar">
+  <button id="btnHome" class="brand" title="시작 화면"><img class="logo-img" src="icons/logo.svg" alt=""> <span class="brand-name">스코어메이트</span><span id="verTag" class="ver-tag" hidden></span></button>
+  <button id="docBtn" class="doc-btn" data-icon="layout" title="열린 악보 — 눌러서 다른 악보로 바꾸기 (Alt+← →)" hidden><span class="doc-btn-t">열린 악보</span><b class="doc-count">2</b></button>
+  <nav class="filebar">
+    <button id="btnNew" data-icon="new" title="새 악보 만들기">새 악보</button>
+    <button id="btnOpen" data-icon="open" title="MusicXML·Guitar Pro·MIDI 파일 열기 (Ctrl+O)">열기</button>
+    <div class="menu">
+      <button class="primary menu-btn" data-icon="scan" title="종이·PDF·사진 악보를 편집 가능한 악보로">인식</button>
+      <div class="menu-pop">
+        <button id="btnScan" data-icon="scan">PDF·사진 악보 인식<small>오선 악보 파일을 편집할 수 있는 악보로</small></button>
+        <button id="btnPlayCam" data-icon="play" hidden>찍어서 바로 연주<small>악보를 찍으면 그 사진 위에서 바로 연주</small></button>
+        <button id="btnCam" data-icon="camera">카메라로 찍어서 인식<small>여러 장 찍어 한 곡으로 이어 붙이기</small></button>
+        <button id="btnTab" data-icon="tab">타브 악보 인식<small>기타·베이스·우쿨렐레 타브 → 오선</small></button>
+        <button id="btnAmt" data-icon="wave">음악 듣고 자동 채보<small>음원·녹음 → 음표·리듬 (피아노·기타·노래)</small></button>
+      </div>
+    </div>
+    <button id="btnSave" data-icon="save" title="MusicXML로 저장 (Ctrl+S)">저장</button>
+    <button id="btnExport" data-icon="export" title="PDF·MIDI·소리·Guitar Pro로 내보내기">내보내기</button>
+    <button id="btnPrint" title="인쇄 / PDF로 저장 (Ctrl+P)" hidden>인쇄·PDF</button>
+    <button id="btnLib" data-icon="library" title="내 악보 보관함">보관함</button>
+    <div class="menu">
+      <button class="menu-btn" data-icon="more" title="그 밖의 도구">더보기</button>
+      <div class="menu-pop right">
+        <button id="btnTuner" data-icon="tuner">튜너<small>마이크로 줄 맞추기</small></button>
+        <button id="btnDev" data-icon="qr">휴대폰에서 파일 받기<small>QR 찍어서 보내기</small></button>
+        <button id="btnPcSend" data-icon="devices" hidden>컴퓨터로 보내기<small>컴퓨터 화면의 QR 찍기</small></button>
+        <button id="btnAbout" data-icon="info" hidden>프로그램 정보<small id="menuVer">버전 확인 중</small></button>
+        <button id="btnFont" data-icon="zoomIn">글씨 크기<small id="fontLabel">보통</small></button>
+        <button id="btnTheme" data-icon="view">화면 밝기<small id="themeLabel">자동 (기기 설정 따라)</small></button>
+        <button id="btnTour" data-icon="info">처음 안내 다시 보기</button>
+        <button id="btnHelp" data-icon="help">사용법 · 단축키</button>
+      </div>
+    </div>
+  </nav>
+  <button id="btnQr" class="qr-btn" data-icon="qr" title="휴대폰의 악보 사진·파일을 이 컴퓨터로 받기 — QR 코드만 찍으면 돼요">휴대폰에서 받기</button>
+  <span id="engine" class="pill">확인 중…</span>
+  <input type="file" id="fileInput" accept=".musicxml,.xml,.mxl,.gp,.gpx,.gp3,.gp4,.gp5,.mid,.midi,.pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp,.heic,image/*,application/pdf" multiple hidden>
+  <input type="file" id="tabInput" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,image/*" hidden>
+  <input type="file" id="scanInput" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,image/*" hidden>
+</header>
+
+<section class="transport">
+  <div class="tp-play">
+    <button id="btnStop" class="round ghost" title="처음으로 (정지)"></button>
+    <button id="btnPlay" class="round big" title="재생 (Space)"></button>
+  </div>
+  <div class="tp-progress">
+    <div class="prog-wrap">
+      <div id="progLoop" class="prog-loop" hidden></div>
+      <div id="progTicks" class="prog-ticks" aria-hidden="true"></div>
+      <input id="progress" type="range" min="0" max="1000" value="0" aria-label="재생 위치">
+    </div>
+    <span id="time" class="mono">0:00 / 0:00</span>
+  </div>
+  <div class="tp-more">
+  <label class="tempo" title="빠르기 (원래 빠르기의 몇 %)"><span class="tempo-ic">♩</span><input id="tempo" type="range" min="40" max="200" value="100" aria-label="빠르기"><span id="tempoVal" class="mono">100%</span></label>
+  <span id="bpmInfo" class="mono muted" hidden>♩=100</span>
+  <span class="vsep"></span>
+  <div class="menu c-practice">
+    <button class="chip menu-btn" data-icon="practice" title="메트로놈·카운트인·구간 반복·속도 트레이너·녹음">연습</button>
+    <div class="menu-pop">
+      <button id="btnMetro" data-icon="metronome">메트로놈</button>
+      <button id="btnCountQuick" data-icon="countin">카운트인<small>시작 전 한 마디 예비 박</small></button>
+      <button id="btnLoopQuick" data-icon="loop"><span class="lbl">구간 반복</span> <kbd>L</kbd></button>
+      <button id="btnTrainerQuick" data-icon="trainer">속도 트레이너<small>반복할 때마다 조금씩 빠르게</small></button>
+      <button id="btnRec" data-icon="mic" class="c-rec" hidden>내 연주 녹음·비교</button>
+    </div>
+  </div>
+  <button id="btnSync" class="chip c-audio" data-icon="audio" title="음원 파일·유튜브를 악보와 함께 재생">음원</button>
+  <div class="menu c-view">
+    <button class="chip menu-btn" data-icon="view" title="건반·지판·연주 화면">보기</button>
+    <div class="menu-pop">
+      <button id="btnKb" class="active" data-icon="keyboard">화면 건반</button>
+      <button id="btnFb" data-icon="fretboard">기타 지판</button>
+      <button id="btnTouchBar" data-icon="pencil">터치 도구 막대<small>아이패드에서 자주 쓰는 편집 버튼</small></button>
+      <button id="btnPerform" data-icon="perform">연주 화면<small>악보만 크게, 눌러서·페달로 넘기기</small></button>
+    </div>
+  </div>
+  <button id="btnOrig" class="chip" data-icon="compare" title="인식한 원본(PDF·사진)과 나란히 보며 고치기" hidden>원본 대조</button>
+  <button id="btnPhoto" class="chip c-practice" data-icon="camera" title="악보로 다시 그리지 않고, 찍은 사진 그대로 보며 연주 (커서가 사진 위를 따라가요)" hidden>사진으로 연주</button>
+  <span class="spacer"></span>
+  <div class="zoom-group" role="group" aria-label="확대·축소">
+    <button id="zoomOut" class="icon-only" data-icon="zoomOut" title="축소 (-)"></button>
+    <span id="zoomVal" class="mono">100%</span>
+    <button id="zoomIn" class="icon-only" data-icon="zoomIn" title="확대 (+)"></button>
+  </div>
+  <button class="chip panel-toggle" data-icon="panel" title="도구 패널 열기/닫기">도구</button>
+  </div>
+</section>
+
+<div id="restoreBar" class="restore" hidden>
+  <span id="restoreText"></span>
+  <button id="restoreYes" class="primary">이어서 하기</button>
+  <button id="restoreNo">버리기</button>
+</div>
+<main class="layout">
+  <aside id="origPane" class="orig-pane" aria-label="원본 악보">
+    <div class="orig-head">
+      <b>원본</b>
+      <span id="suspInfo" class="tag"></span>
+      <button id="suspNext" class="chip" hidden title="박자 길이가 맞지 않는 다음 마디로">다음 확인할 마디 ▶</button>
+      <button id="suspFix" class="chip" data-icon="wand" title="박자가 어긋난 마디를 한 번에 맞춤 (모자라면 쉼표, 넘치면 잘라냄)">자동 고치기</button>
+      <span class="spacer"></span>
+      <label class="check small"><input type="checkbox" id="suspToggle"> 표시</label>
+      <button id="origZoomOut" class="mini" title="원본 축소">−</button><button id="origZoomIn" class="mini" title="원본 확대">+</button>
+      <button id="origClose" class="mini" title="닫기">✕</button>
+    </div>
+    <div id="origBody" class="orig-body"></div>
+  </aside>
+  <div id="scoreWrap" class="score-wrap">
+    <div id="photoWrap" class="photo-wrap">
+      <div class="photo-bar">
+        <button id="photoHome" class="pbtn" data-icon="home" title="처음 화면으로">처음</button>
+        <button id="photoDocBtn" class="pbtn doc-btn" data-icon="layout" title="열린 악보 — 다른 악보로 바꾸기" hidden>악보<b class="doc-count">2</b></button>
+        <b class="pb-title">사진으로 연주</b>
+        <button id="photoExit" class="pbtn" data-icon="pencil" title="편집할 수 있는 악보로 옮겨서 보기 (틀린 음 고치기·저장·내보내기)">악보로 옮기기</button>
+      </div>
+      <p id="photoInfo" class="photo-info" hidden title="눌러서 닫기" onclick="this.hidden = true"></p>
+      <div id="photoProg" class="photo-prog" hidden>
+        <div class="pp-top"><span class="spin"></span><svg class="pp-check" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12"/><path d="M7 12.5l3.2 3.2L17 9"/></svg><b id="photoProgTitle">사진 속 음표를 읽고 있어요…</b><b id="photoProgPct" class="pp-pct">0%</b></div>
+        <div class="pp-bar"><i id="photoProgBar"></i></div>
+        <ol class="pp-steps"><li data-s="1">그림 분석</li><li data-s="2">보표 찾기</li><li data-s="3">음표 읽기</li></ol>
+        <small id="photoProgTime"></small>
+        <pre id="photoProgLog" class="pp-log"></pre>
+      </div>
+      <div id="photoPages" class="photo-pages"></div>
+      <div id="photoCtrl" class="photo-ctrl" hidden>
+        <button id="pcStart" class="pc-btn" data-icon="stop" title="처음으로">처음</button>
+        <button id="photoFab" class="pc-play" title="연주 / 일시정지 (Space)"></button>
+        <div class="pc-tempo" title="빠르기">
+          <button id="pcSlow" class="pc-small" aria-label="느리게">−</button>
+          <div class="pc-tv"><b id="pcBpm">♩=100</b><small>빠르기</small></div>
+          <button id="pcFast" class="pc-small" aria-label="빠르게">+</button>
+        </div>
+        <span id="pcTime" class="pc-time mono">0:00 / 0:00</span>
+      </div>
+    </div>
+    <div id="suspBar" class="susp-bar" hidden>
+      <span class="sb-box" aria-hidden="true"></span>
+      <div class="sb-text"><b id="suspBarTitle">확인할 마디가 있어요</b><small>빨간 점선 = 음표 길이를 합치면 박자보다 모자라거나 넘치는 마디 (인식이 틀렸을 수 있어요)</small></div>
+      <div class="sb-btns">
+        <button id="suspBarNext" class="chip">다음 ▶</button>
+        <button id="suspBarFix" class="chip" data-icon="wand" title="모자라면 쉼표로 채우고, 넘치면 잘라 박자를 맞춰요">자동 고치기</button>
+        <button id="suspBarOff" class="chip" title="빨간 표시 끄기 (도구 → 원본 대조에서 다시 켤 수 있어요)">표시 끄기 ✕</button>
+      </div>
+    </div>
+    <div id="viewBar" class="view-bar" hidden>
+      <button id="viewPrev" class="chip" title="앞 구간 (PageUp)">◀ 앞</button>
+      <span id="viewInfo" class="mono"></span>
+      <button id="viewNext" class="chip" title="다음 구간 (PageDown)">다음 ▶</button>
+      <span class="spacer"></span>
+      <span class="muted small">큰 악보라 구간씩 그려요 · 재생하면 자동으로 넘어가요</span>
+      <button id="viewAll" class="chip"></button>
+    </div>
+    <div id="startScreen" class="start" hidden>
+      <div class="start-in">
+        <div class="start-head"><img class="logo-img big" src="icons/logo.svg" alt=""><div><h1>무엇을 할까요?</h1><p class="muted">하고 싶은 일을 눌러 주세요.</p></div>
+          <button id="startBack" class="chip" data-icon="x" hidden>악보로 돌아가기</button></div>
+        <div id="startResume" class="start-resume" hidden></div>
+        <div id="startOpenBox" hidden>
+          <h3 class="start-h3">열려 있는 악보 <span class="muted small">— 눌러서 바로 이어서</span></h3>
+          <div id="startOpen" class="start-recent"></div>
+        </div>
+        <div class="tiles">
+          <button class="tile" data-start="cam" style="--c1:#38bdf8;--c2:#2563eb"><span class="ti" data-icon="camera" data-icon-size="30"></span><span class="tt"><b>악보 촬영</b><small>오선 · 타브 악보를 찍어 연주·악보로</small></span></button>
+          <button class="tile" data-start="open" style="--c1:#fbbf24;--c2:#f59e0b"><span class="ti" data-icon="open" data-icon-size="30"></span><span class="tt"><b>파일 열기</b><small>PDF·사진 · MusicXML · Guitar Pro · MIDI</small></span></button>
+          <button class="tile" data-start="amt" style="--c1:#f472b6;--c2:#db2777"><span class="ti" data-icon="wave" data-icon-size="30"></span><span class="tt"><b>음악 → 악보</b><small>녹음·음원을 오선 · 타브로</small></span></button>
+          <button class="tile" data-start="new" style="--c1:#4ade80;--c2:#16a34a"><span class="ti" data-icon="new" data-icon-size="30"></span><span class="tt"><b>새 악보</b><small>피아노·기타·밴드 틀에서 시작</small></span></button>
+          <button class="tile" data-start="tuner" style="--c1:#a78bfa;--c2:#7c3aed"><span class="ti" data-icon="tuner" data-icon-size="30"></span><span class="tt"><b>튜너</b><small>마이크로 악기 줄 맞추기</small></span></button>
+          <button class="tile" data-start="lib" style="--c1:#fb923c;--c2:#ea580c"><span class="ti" data-icon="library" data-icon-size="30"></span><span class="tt"><b>보관함</b><small>저장한 악보 모두 보기</small></span></button>
+        </div>
+        <h3 class="start-h3">최근 악보</h3>
+        <div id="startRecent" class="start-recent"></div>
+        <h3 class="start-h3">더 보기</h3>
+        <div class="start-list">
+          <button data-start="demo"><span class="li-ic" style="--c1:#60a5fa;--c2:#2563eb" data-icon="play" data-icon-size="18"></span><span class="lt">예제 '작은 별' 열어 보기</span><span class="so-go">›</span></button>
+          <button data-start="tour"><span class="li-ic" style="--c1:#34d399;--c2:#059669" data-icon="info" data-icon-size="18"></span><span class="lt">처음 안내 다시 보기</span><span class="so-go">›</span></button>
+          <button data-start="help"><span class="li-ic" style="--c1:#94a3b8;--c2:#64748b" data-icon="help" data-icon-size="18"></span><span class="lt">사용법 · 단축키</span><span class="so-go">›</span></button>
+          <button data-start="font"><span class="li-ic" style="--c1:#fbbf24;--c2:#d97706" data-icon="zoomIn" data-icon-size="18"></span><span class="lt">글씨 크기</span><small id="startFontLabel" class="lv"></small><span class="so-go">›</span></button>
+          <button data-start="theme"><span class="li-ic" style="--c1:#475569;--c2:#1e293b" data-icon="view" data-icon-size="18"></span><span class="lt">화면 밝기</span><small id="startThemeLabel" class="lv"></small><span class="so-go">›</span></button>
+          <button data-start="about"><span class="li-ic" style="--c1:#60a5fa;--c2:#1d4ed8" data-icon="info" data-icon-size="18"></span><span class="lt">프로그램 정보</span><small id="startVerLabel" class="lv"></small><span class="so-go">›</span></button>
+          <button data-start="qr" id="startQr"><span class="li-ic" style="--c1:#a78bfa;--c2:#7c3aed" data-icon="qr" data-icon-size="18"></span><span class="lt">휴대폰에서 파일 받기</span><small class="lv">QR 찍어서 보내기</small><span class="so-go">›</span></button>
+          <button data-start="pcsend" id="startPcSend" hidden><span class="li-ic" style="--c1:#94a3b8;--c2:#475569" data-icon="devices" data-icon-size="18"></span><span class="lt">컴퓨터로 보내기</span><small class="lv">컴퓨터 화면의 QR 찍기</small><span class="so-go">›</span></button>
+        </div>
+      </div>
+    </div>
+    <div id="chordStrip" class="chord-strip" hidden></div>
+    <div id="score" class="score" aria-label="악보"></div>
+    <input id="lyricBox" class="lyric-box" hidden autocomplete="off" spellcheck="false" aria-label="가사 입력">
+  </div>
+
+  <div class="side-scrim" id="sideScrim" aria-hidden="true"></div>
+  <aside class="side" data-tab="edit">
+    <div class="side-tabs" role="tablist" aria-label="도구 종류">
+      <button type="button" class="side-close" id="sideClose" aria-label="도구 창 접기" title="접기 (바깥을 누르거나 오른쪽으로 밀어도 돼요)"><span aria-hidden="true">›</span>접기</button>
+      <button data-side="edit" data-icon="pencil" role="tab">편집</button>
+      <button data-side="marks" data-icon="chord" role="tab">기호·가사</button>
+      <button data-side="practice" data-icon="practice" role="tab">연습</button>
+      <button data-side="score" data-icon="layout" role="tab">악보·파트</button>
+    </div>
+    <section class="card" data-tab="score">
+      <h3>악보 정보</h3>
+      <label class="field">제목 <input id="title"></label>
+      <label class="field">부제 <input id="subtitle" placeholder="(없으면 비워 두세요)"></label>
+      <div class="two"><label class="field">작곡가 <input id="composer"></label><label class="field">작사 <input id="lyricist"></label></div>
+      <label class="field">편곡 <input id="arranger"></label>
+      <label class="field">용지 <select id="pageFmt" aria-label="용지 크기">
+        <option value="A4_P">A4 세로 (기본)</option><option value="A4_L">A4 가로</option>
+        <option value="Letter_P">레터 세로</option><option value="Endless">끝없이 이어서 (쪽 나눔 없음)</option></select></label>
+      <div id="mvtBox" class="field" hidden>인식된 악장 <select id="mvtSelect"></select></div>
+    </section>
+
+    <section class="card" data-tab="score">
+      <h3>악보 꾸미기 <span class="muted small">(A4 쪽 배치)</span></h3>
+      <div class="two">
+        <label class="field">악보 글꼴 <select id="lyFont"><option value="serif">명조 (클래식)</option><option value="sans">고딕 (깔끔)</option></select></label>
+        <label class="field">한 줄에 마디 <select id="lyPerLine"><option value="0">자동</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option></select></label>
+        <label class="field">오선 크기 <span class="row"><input id="lyScale" type="range" min="0.6" max="1.5" step="0.05" value="1"><span id="lyScaleVal" class="mono small">100%</span></span></label>
+      </div>
+      <div class="row">
+        <button id="btnBreakSys" class="chip" title="고른 마디부터 새 줄로">↵ 줄 바꿈</button>
+        <button id="btnBreakPage" class="chip" title="고른 마디부터 새 쪽으로">⤓ 쪽 바꿈</button>
+        <button id="btnBreakClear" class="chip" title="줄·쪽 바꿈을 모두 지우고 자동 배치로">자동 배치로</button>
+      </div>
+      <label class="check"><input type="checkbox" id="lyPageNo" checked> 쪽 번호 넣기</label>
+      <div class="two"><label class="field">머리말 (2쪽부터) <input id="lyHeader" placeholder="예: 곡 제목"></label><label class="field">꼬리말 <input id="lyFooter" placeholder="예: 연습용 악보"></label></div>
+    </section>
+
+    <section class="card" data-tab="practice" id="practiceCard">
+      <h3>연습 <span id="loopInfo" class="tag">구간 없음</span></h3>
+      <div class="row">
+        <button id="btnLoopA" class="chip" title="선택한 음표의 마디를 구간 시작으로">A 지점</button>
+        <button id="btnLoopB" class="chip" title="선택한 음표의 마디를 구간 끝으로">B 지점</button>
+        <button id="btnLoopClear" class="chip">해제</button>
+        <label class="check"><input type="checkbox" id="loopOn"> 구간 반복</label>
+      </div>
+      <p class="muted small">음표를 클릭하고 A, 다른 마디를 클릭하고 B를 누르면 그 사이를 반복해요.</p>
+      <label class="field">코드 반주 (코드 기호로 자동 반주) <select id="accompSel"><option value="off">끄기</option><option value="piano">피아노 반주</option><option value="guitar">기타 스트로크</option></select></label>
+      <label class="check"><input type="checkbox" id="countInOn"> 카운트인 (시작 전 한 마디 예비 박)</label>
+      <label class="check"><input type="checkbox" id="trOn"> 속도 트레이너 (반복할 때마다 빨라짐)</label>
+      <details class="fold" data-fold="trainer"><summary>속도 트레이너 설정</summary>
+      <div class="trainer">
+        <label>시작 <input id="trStart" type="number" min="20" max="200" step="5">%</label>
+        <label>목표 <input id="trTarget" type="number" min="20" max="200" step="5">%</label>
+        <label>한 번에 <input id="trStep" type="number" min="1" max="50">%씩</label>
+        <label><input id="trEvery" type="number" min="1" max="20">번 반복마다</label>
+      </div>
+      </details>
+    </section>
+
+    <section class="card" data-tab="score">
+      <h3>전조 (조옮김) <span id="keyInfo" class="tag"></span></h3>
+      <div class="row">
+        <button id="btnTDown" class="chip">반음 ↓</button>
+        <button id="btnTUp" class="chip">반음 ↑</button>
+        <button id="btnTOctDown" class="chip">옥타브 ↓</button>
+        <button id="btnTOctUp" class="chip">옥타브 ↑</button>
+      </div>
+      <label class="field">목표 조성 <select id="tKey"></select></label>
+      <label class="check" title="B♭ 클라리넷·알토 색소폰 같은 이조 악기 파트를 실제 소리 높이로 보여줘요"><input type="checkbox" id="concertToggle"> 실음으로 보기 (이조 악기)</label>
+      <div class="row">
+        <select id="tDir" aria-label="방향"><option value="near">가까운 쪽으로</option><option value="up">위로</option><option value="down">아래로</option></select>
+        <button id="btnTKey" class="primary">전조 적용</button>
+      </div>
+    </section>
+
+    <section class="card" data-tab="edit">
+      <h3>음표 입력</h3>
+      <div class="row">
+        <button id="btnInput" class="toggle" data-icon="pencil" aria-pressed="false" title="입력 모드 (N)">입력 모드 <kbd>N</kbd></button>
+        <button id="btnUndo" class="chip icon-only" data-icon="undo" title="되돌리기 (Ctrl+Z)"></button>
+        <button id="btnRedo" class="chip icon-only" data-icon="redo" title="다시 실행 (Ctrl+Y)"></button><button id="btnHist" class="chip" title="되돌리기 목록" hidden>목록</button>
+      </div>
+      <div class="grid durs">
+        <button data-dur="whole" title="온음표 (7)">온<kbd>7</kbd></button>
+        <button data-dur="half" title="2분음표 (6)">2분<kbd>6</kbd></button>
+        <button data-dur="quarter" title="4분음표 (5)">4분<kbd>5</kbd></button>
+        <button data-dur="eighth" title="8분음표 (4)">8분<kbd>4</kbd></button>
+        <button data-dur="16th" title="16분음표 (3)">16분<kbd>3</kbd></button>
+        <button data-dur="32nd" title="32분음표 (2)">32분<kbd>2</kbd></button>
+        <button id="btnDot" title="점음표 (.)">점 <kbd>.</kbd></button>
+        <button id="btnRest" title="쉼표 (0)">쉼표<kbd>0</kbd></button>
+      </div>
+      <div class="grid letters">
+        <button data-letter="C">C<small>도</small></button><button data-letter="D">D<small>레</small></button><button data-letter="E">E<small>미</small></button><button data-letter="F">F<small>파</small></button><button data-letter="G">G<small>솔</small></button><button data-letter="A">A<small>라</small></button><button data-letter="B">B<small>시</small></button>
+      </div>
+      <div class="row">
+        <button id="btnTabInput" class="chip tab-only" title="숫자 = 프렛 번호, ↑↓ = 줄, Alt+1~7 = 길이">TAB 입력</button>
+        <button id="btnTriplet" class="chip" title="셋잇단음표 (입력 모드: 켜고 넣기 / 선택 모드: 선택한 음표를 셋으로 나눔)">셋잇단</button>
+        <button id="btnGrace" class="chip" title="선택한 음표 앞에 꾸밈음 넣기/빼기">꾸밈음</button>
+        <button id="btnVoice2" class="chip" title="같은 보표의 두 번째 성부로 바꾸기">2성부</button>
+      </div>
+      <details class="fold" data-fold="devices"><summary>다른 입력 방법 <span class="muted small">MIDI 건반 · 마이크 · 펜슬</span></summary>
+      <div class="row">
+        <button id="btnMidiIn" class="chip" data-icon="piano" title="USB·블루투스 MIDI 건반으로 입력 (Chrome·Edge)">MIDI 건반</button>
+        <button id="btnMicIn" class="chip" data-icon="mic" title="노래하거나 악기를 연주하면 한 음씩 입력">마이크로 입력</button>
+      </div>
+      <p class="muted small">입력 모드에서 오선 위 원하는 높이를 누르면(애플펜슬도 돼요) 그 음이 들어가요. 마우스를 올리면 들어갈 음이 미리 보여요.</p>
+      </details>
+      <div class="row">
+        <button id="btnCopy" class="chip" title="복사 (Ctrl+C) — Shift+클릭으로 범위 선택">복사</button>
+        <button id="btnPaste" class="chip" title="붙여넣기 (Ctrl+V)">붙여넣기</button>
+        <span class="muted small">Shift+클릭·Shift+←→ = 범위</span>
+      </div>
+      <details class="fold tab-only" data-fold="techs" open><summary>연주 기법 <span class="muted small">기타·베이스</span></summary>
+      <div class="grid techs">
+        <button data-tech="bend" title="한 음(온음) 벤딩">벤딩</button>
+        <button data-tech="bendHalf" title="반음 벤딩">½벤딩</button>
+        <button data-tech="hp" title="다음 음으로 해머링/풀링">H/P</button>
+        <button data-tech="slide" title="다음 음으로 슬라이드">슬라이드</button>
+        <button data-tech="vib" title="비브라토">비브라토</button>
+        <button data-tech="pm" title="팜뮤트">P.M.</button>
+        <button data-tech="ring" title="렛링 (울리게 두기)">렛링</button>
+        <button data-tech="harm" title="자연 하모닉스">하모닉스</button>
+        <button data-tech="dead" title="데드노트 (×)">데드 ×</button>
+        <button data-tech="ghost" title="고스트노트 (약하게)">고스트</button>
+      </div>
+      </details>
+      <div class="grid edits">
+        <button id="btnUp" title="반음 올림 (↑)">반음↑</button>
+        <button id="btnDown" title="반음 내림 (↓)">반음↓</button>
+        <button id="btnOctUp" title="옥타브 올림 (Ctrl+↑)">8va↑</button>
+        <button id="btnOctDown" title="옥타브 내림 (Ctrl+↓)">8va↓</button>
+        <button id="btnSharp" title="올림표">♯</button>
+        <button id="btnFlat" title="내림표">♭</button>
+        <button id="btnNatural" title="제자리표">♮</button>
+        <button id="btnTie" title="붙임줄 (T)">붙임줄</button>
+        <button id="btnDel" class="danger" title="삭제 (Delete)">삭제</button>
+      </div>
+    </section>
+
+    <section class="card" data-tab="marks">
+      <h3>코드 · 가사</h3>
+      <div class="row"><input id="chordIn" placeholder="코드 (예: Am7, G/B)" aria-label="코드 이름" autocomplete="off" spellcheck="false"><button id="btnChord" class="chip" title="선택한 음표 위치에 코드 넣기 (K) — 비워 두고 누르면 지움">넣기 <kbd>K</kbd></button></div>
+      <div id="diaChords" class="grid chordbtns" title="이 조의 기본 코드"></div>
+      <div class="row">
+        <button id="btnChordStrip" class="chip" title="악보에 쓰인 코드의 기타 운지표를 위에 보여줘요">코드표 보기</button>
+        <button id="btnChordDel" class="chip" title="선택한 음표 위치의 코드 지우기">코드 지우기</button>
+      </div>
+      <div class="row chord-auto">
+        <button id="btnChordAuto" class="chip primary-soft" data-icon="wand" title="음을 분석해서 가장 잘 어울리는 기타 코드를 마디마다 적어요 (범위를 고르면 그 부분만)">코드 자동 추천</button>
+        <select id="chordAutoMode" aria-label="코드 바뀜 빈도"><option value="auto">알아서 (보통 마디마다)</option><option value="measure">마디마다 하나</option><option value="half">반 마디마다</option></select>
+      </div>
+      <h4 class="sub">가사</h4>
+      <div class="row">
+        <button id="btnLyric" class="chip" title="선택한 음표부터 가사 입력 (Ctrl+L)">가사 입력</button>
+        <button id="btnLyricBulk" class="chip" title="가사를 한꺼번에 붙여넣어 음표에 나눠 넣기">가사 붙여넣기</button>
+        <select id="lyricVerse" aria-label="몇 절"><option value="1">1절</option><option value="2">2절</option><option value="3">3절</option><option value="4">4절</option></select>
+      </div>
+      <p class="muted small">가사 입력 중: 띄어쓰기 = 다음 음표, - = 음절 잇기, Enter = 끝</p>
+    </section>
+
+    <section class="card" data-tab="marks">
+      <h3>기호 팔레트</h3>
+      <h4 class="sub">셈여림 <span class="muted small">(재생 세기에도 반영)</span></h4>
+      <div class="grid pal">
+        <button data-dyn="pp"><i>pp</i></button><button data-dyn="p"><i>p</i></button><button data-dyn="mp"><i>mp</i></button><button data-dyn="mf"><i>mf</i></button>
+        <button data-dyn="f"><i>f</i></button><button data-dyn="ff"><i>ff</i></button><button data-dyn="sfz"><i>sfz</i></button><button data-dyn="fp"><i>fp</i></button>
+        <button data-wedge="crescendo" title="크레셴도 (점점 세게) — 범위를 고르면 그 길이만큼">cresc. &lt;</button>
+        <button data-wedge="diminuendo" title="디크레셴도 (점점 여리게)">dim. &gt;</button>
+      </div>
+      <h4 class="sub">아티큘레이션 · 이음줄</h4>
+      <div class="grid pal arts">
+        <button data-art="staccato" title="스타카토 (짧게)">· 스타카토</button>
+        <button data-art="accent" title="악센트 (세게)">&gt; 악센트</button>
+        <button data-art="tenuto" title="테누토 (충분히)">– 테누토</button>
+        <button data-art="strong-accent" title="마르카토">^ 마르카토</button>
+        <button data-art="staccatissimo" title="스타카티시모">▾ 스타카티시모</button>
+        <button data-art="fermata" title="늘임표">𝄐 늘임표</button>
+        <button data-art="slur" title="이음줄 (범위 선택, 또는 선택한 음과 다음 음)">⌒ 이음줄</button>
+      </div>
+    </section>
+
+    <section class="card" data-tab="edit">
+      <h3>마디 <span id="mLabel" class="tag"></span></h3>
+      <div class="grid edits">
+        <button data-mop="append">끝에 추가</button>
+        <button data-mop="insert">앞에 삽입</button>
+        <button data-mop="delete" class="danger">마디 삭제</button>
+        <button data-mop="clear">비우기</button>
+      </div>
+      <details class="fold" data-fold="repeats"><summary>도돌이표 · 괄호 · 도약 기호</summary>
+      <div class="grid edits">
+        <button data-mop="repeatStart" title="도돌이표 시작">𝄆 시작</button>
+        <button data-mop="repeatEnd" title="도돌이표 끝">끝 𝄇</button>
+        <button data-mop="volta1" title="1번 괄호 (Shift로 여러 마디 선택 가능)">1. 괄호</button>
+        <button data-mop="volta2" title="2번 괄호">2. 괄호</button>
+        <button data-mop="voltaClear" title="괄호 지우기">괄호 지우기</button>
+      </div>
+      <div class="row"><select id="navMark" aria-label="도약 기호"></select><button id="btnNav" class="chip" title="선택한 마디에 넣기/빼기 — 재생할 때 그대로 따라가요">넣기/빼기</button></div>
+      </details>
+      <div class="row"><button id="btnFixSel" class="chip" data-icon="wand" title="고른 마디의 박자 길이를 맞춤 (모자라면 쉼표, 넘치면 잘라냄)">이 마디 박자 맞추기</button><button id="btnFixAll" class="chip" title="박자가 어긋난 마디를 모두 맞춤">모두 맞추기</button></div>
+      <div class="row"><select id="mKey" aria-label="조표"></select><select id="mKeyMode" aria-label="장단조"><option value="major">장조</option><option value="minor">단조</option></select><button id="btnKey" class="chip">조표</button></div>
+      <div class="row"><select id="mTime" aria-label="박자"><option>2/4</option><option>3/4</option><option selected>4/4</option><option>5/4</option><option>6/8</option><option>9/8</option><option>12/8</option><option>2/2</option><option>3/8</option></select><button id="btnTime" class="chip">박자</button>
+        <input id="mTempo" type="number" min="20" max="300" value="100" aria-label="템포"><button id="btnTempo" class="chip">템포</button></div>
+    </section>
+
+    <section class="card" data-tab="score">
+      <h3>파트 · 악기</h3>
+      <div id="parts"></div>
+    </section>
+  </aside>
+</main>
+
+<nav id="touchBar" class="touchbar" aria-label="터치 도구">
+  <button data-click="btnInput" data-icon="pencil" class="tb-input">입력</button>
+  <span class="vsep"></span>
+  <button data-dur="whole" title="온음표"></button><button data-dur="half" title="2분음표"></button><button data-dur="quarter" title="4분음표"></button><button data-dur="eighth" title="8분음표"></button><button data-dur="16th" title="16분음표"></button>
+  <button data-click="btnDot" class="tb-dot" title="점음표"></button><button data-click="btnRest" class="tb-rest" title="쉼표"></button>
+  <span class="vsep"></span>
+  <button data-click="btnUp" title="반음 올림">♯↑</button><button data-click="btnDown" title="반음 내림">♭↓</button>
+  <button data-click="btnTie" title="붙임줄">⁀</button>
+  <button data-click="btnDel" data-icon="trash" class="icon-only" title="삭제"></button>
+  <span class="vsep"></span>
+  <button data-click="btnUndo" data-icon="undo" class="icon-only" title="되돌리기"></button><button data-click="btnRedo" data-icon="redo" class="icon-only" title="다시 실행"></button>
+  <button data-tb="chord" data-icon="chord">코드</button>
+  <button data-tb="lyric" data-icon="lyric">가사</button>
+  <span class="spacer"></span>
+  <button class="panel-toggle" data-icon="panel">도구</button>
+</nav>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<div id="countBadge" class="count-badge" hidden></div>
+<button id="recBadge" class="rec-badge" hidden title="녹음 멈추기">● 녹음 중 — 멈추기</button>
+<div id="syncVideo" class="sync-video" hidden></div>
+<div id="keyboard" class="keyboard" aria-label="화면 건반"></div>
+<div id="fretboard" class="fretboard" aria-label="기타 지판"></div>
+
+<footer class="statusbar">
+  <span id="modeInfo" class="mode">선택 모드</span>
+  <span id="selInfo"></span>
+  <span class="spacer"></span>
+  <button id="sbKey" class="sb-chip" title="조성 — 눌러서 전조(조옮김)">C 장조</button>
+  <button id="sbTime" class="sb-chip" title="박자 — 눌러서 바꾸기">4/4</button>
+  <button id="sbTempo" class="sb-chip" title="빠르기 — 눌러서 바꾸기">♩=100</button>
+  <span id="saveInfo" class="muted"></span>
+  <span id="statusMsg" class="muted"></span>
+</footer>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<div id="overlay" class="overlay" hidden>
+  <div class="ov-card">
+    <div class="spinner"></div>
+    <h3 id="ovTitle">인식 중…</h3>
+    <div id="ovBar" class="ov-bar" hidden><i></i></div>
+    <p id="ovTime" class="muted"></p>
+    <p id="ovNote" class="muted small">오선·음표·조표를 분석해서 편집 가능한 악보로 바꾸고 있어요.</p>
+  </div>
+</div>
+
+<div id="modalBg" class="modal-bg" hidden>
+  <div id="whatDlg" class="modal" hidden>
+    <h2>이 악보로 무엇을 할까요?</h2>
+    <p id="whatWhat" class="save-what"></p>
+    <div class="save-opts">
+      <button id="whatPlay" class="save-opt" hidden><span class="so-ic" style="background:linear-gradient(135deg,#38bdf8,#2563eb)" data-icon="play" data-icon-size="22"></span><span class="so-t"><b>사진 위에서 바로 연주</b><small>고치지 않고 찍힌 그대로 연주해요</small></span><span class="so-go">›</span></button>
+      <button id="whatStaff" class="save-opt"><span class="so-ic" style="background:linear-gradient(135deg,#4ade80,#16a34a)" data-icon="scan" data-icon-size="22"></span><span class="so-t"><b>오선 악보로 옮기기</b><small>편집할 수 있는 악보로 (피아노·노래 등)</small></span><span class="so-go">›</span></button>
+      <button id="whatTab" class="save-opt"><span class="so-ic" style="background:linear-gradient(135deg,#fbbf24,#ea580c)" data-icon="tab" data-icon-size="22"></span><span class="so-t"><b>타브 악보로 옮기기</b><small>기타·베이스·우쿨렐레 타브 → 오선</small></span><span class="so-go">›</span></button>
+    </div>
+  </div>
+  <div id="saveDlg" class="modal" hidden>
+    <h2>어디에 저장할까요?</h2>
+    <p id="saveWhat" class="save-what"></p>
+    <div class="save-opts">
+      <button id="saveGallery" class="save-opt"><span class="so-ic so-photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></span><span class="so-t"><b>사진첩에 저장</b><small>갤러리 › ScoreMate 앨범</small></span><span class="so-go">›</span></button>
+      <button id="saveFiles" class="save-opt"><span class="so-ic so-folder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v6M9.5 13.5 12 16l2.5-2.5"/></svg></span><span class="so-t"><b>내 파일에 저장</b><small>다운로드 › ScoreMate 폴더</small></span><span class="so-go">›</span></button>
+      <button id="saveShare" class="save-opt"><span class="so-ic so-share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg></span><span class="so-t"><b>다른 앱으로 보내기</b><small>카카오톡·문자·메일·드라이브 등</small></span><span class="so-go">›</span></button>
+      <button id="savePc" class="save-opt"><span class="so-ic so-pc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span><span class="so-t"><b>컴퓨터로 보내기</b><small>컴퓨터 화면의 QR 코드 찍기 · 같은 Wi‑Fi</small></span><span class="so-go">›</span></button>
+    </div>
+  </div>
+  <div id="newDlg" class="modal" hidden>
+    <h2>새 악보</h2>
+    <form id="newForm">
+      <label class="field">제목 <input name="title" value="새 악보"></label>
+      <label class="field">작곡가 <input name="composer"></label>
+      <label class="field">악기 구성 <select name="template">
+        <option value="piano">피아노 (큰보표)</option><option value="treble">멜로디 (높은음자리표)</option><option value="bass">베이스 (낮은음자리표)</option>
+        <option value="violin">바이올린</option><option value="flute">플루트</option><option value="cello">첼로</option><option value="guitar">기타</option>
+        <option value="ebass">베이스 기타</option><option value="ukulele">우쿨렐레</option>
+      </select></label>
+      <label class="check"><input type="checkbox" name="tabShow"> 기타·베이스·우쿨렐레는 타브도 함께 보기</label>
+      <fieldset class="field"><legend>파트 추가 (선택)</legend>
+        <label><input type="checkbox" name="extra" value="treble"> 멜로디</label>
+        <label><input type="checkbox" name="extra" value="violin"> 바이올린</label>
+        <label><input type="checkbox" name="extra" value="flute"> 플루트</label>
+        <label><input type="checkbox" name="extra" value="cello"> 첼로</label>
+        <label><input type="checkbox" name="extra" value="bass"> 베이스</label>
+      </fieldset>
+      <div class="two">
+        <label class="field">조성 <select name="key"></select></label>
+        <label class="field">박자 <select name="time"><option>2/4</option><option>3/4</option><option selected>4/4</option><option>6/8</option><option>2/2</option><option>3/8</option><option>12/8</option></select></label>
+      </div>
+      <div class="two">
+        <label class="field">마디 수 <input name="measures" type="number" min="1" max="400" value="16"></label>
+        <label class="field">템포 (♩=) <input name="tempo" type="number" min="20" max="300" value="100"></label>
+      </div>
+      <div class="actions"><button type="button" data-close>취소</button><button type="submit" class="primary">만들기</button></div>
+    </form>
+  </div>
+
+  <div id="tabDlg" class="modal" hidden>
+    <h2>타브 악보 인식</h2>
+    <p class="muted small">PDF·사진 속 타브(TAB)를 읽어 오선 악보로 바꿔요. Guitar Pro 파일(.gp, .gp5 등)은 <b>열기</b>로 바로 불러오면 더 정확해요.</p>
+    <form id="tabForm">
+      <div class="two">
+        <label class="field">악기 <select name="instrument" id="tInst"><option value="guitar">기타 (6줄)</option><option value="bass">베이스 (4·5줄)</option><option value="ukulele">우쿨렐레 (4줄)</option></select></label>
+        <label class="field">카포 <input name="capo" type="number" min="0" max="12" value="0"></label>
+      </div>
+      <label class="field">조율 <select name="tuning" id="tTuning"></select></label>
+      <div class="two">
+        <label class="field">박자 <select name="time_sig"><option value="auto">자동</option><option>4/4</option><option>3/4</option><option>2/4</option><option>6/8</option><option>12/8</option><option>2/2</option></select></label>
+        <label class="field">리듬 <select name="rhythm"><option value="auto">자동</option><option value="staff">위 오선 악보의 음표로 (오선+타브 악보)</option><option value="notation">타브 아래 리듬 표시(기둥·꼬리) 읽기</option><option value="spacing">숫자 간격으로 추정</option></select></label>
+      </div>
+      <label class="field">결과 보기 <select name="view"><option value="staff">오선 악보만</option><option value="both">오선 + 타브 함께</option></select></label>
+      <p class="muted small">💡 오선과 타브가 함께 있는 악보는 위 오선의 음표 모양(머리·기둥·빔)으로 박자를 읽어요. 숫자만 있는 타브는 리듬 정보가 없어서 간격으로 짐작해요. 음 높이는 정확하지만 박자는 확인·수정이 필요할 수 있어요.</p>
+      <p id="tabFileName" class="small"></p>
+      <div class="actions"><button type="button" data-close>취소</button><button type="submit" class="primary">인식 시작</button></div>
+    </form>
+  </div>
+
+  <div id="exportDlg" class="modal" hidden>
+    <h2>내보내기</h2>
+    <div class="ex-grid">
+      <button id="exPdf" class="ex-main"><b>PDF 파일</b><span>A4 쪽 배치 그대로 · 공유·인쇄용</span></button>
+      <button id="exPng" class="ex-main"><b>그림 파일 (PNG)</b><span>쪽마다 한 장 · 카톡·문자로 보내기 좋게</span></button>
+      <button id="exXml"><b>MusicXML</b><span>MuseScore·Finale 등에서 열기</span></button>
+      <button id="exGp"><b>Guitar Pro (.gp)</b><span>Guitar Pro 7·8에서 열기</span></button>
+      <button id="exMidi"><b>MIDI</b><span>다른 음악 프로그램용</span></button>
+      <button id="exWav"><b>소리 파일 (WAV)</b><span>지금 악기·믹서 설정 그대로</span></button>
+    </div>
+    <h4>인쇄 · PDF</h4>
+    <p class="muted small">인쇄할 파트를 고르세요. 인쇄 창에서 "PDF로 저장"을 고르면 PDF가 돼요.</p>
+    <div id="exParts" class="ex-parts"></div>
+    <div class="actions"><button type="button" data-close>닫기</button><button id="exPrint" class="primary">인쇄·PDF</button></div>
+  </div>
+
+  <div id="camDlg" class="modal wide" hidden>
+    <h2 id="camTitle">📷 악보 촬영 (여러 장)</h2>
+    <form id="camForm" onsubmit="return false">
+      <div id="camKindRow" class="seg" role="radiogroup" aria-label="찍은 악보로 할 일">
+        <label id="camKindPlay" hidden><input type="radio" name="kind" value="play"><span>▶ 바로 연주</span></label>
+        <label><input type="radio" name="kind" value="staff" checked><span>오선 악보로</span></label>
+        <label><input type="radio" name="kind" value="tab"><span>타브 악보로</span></label>
+      </div>
+      <p id="camKindNote" class="muted small seg-note"></p>
+      <div class="row">
+        <label class="chip filepick">📷 찍기<input type="file" id="camShot" accept="image/*" capture="environment" hidden></label>
+        <label class="chip filepick">사진·PDF 고르기<input type="file" id="camPick" accept="image/*,.pdf,application/pdf" multiple hidden></label>
+      </div>
+      <div id="camList" class="cam-list"></div>
+      <p class="muted small">순서대로 한 곡으로 이어 붙여요. ◀ ▶로 순서를 바꾸고 ⟳로 돌릴 수 있어요.</p>
+      <div class="actions"><button type="button" data-close>취소</button><button type="button" id="camGo" class="primary" disabled>인식하기</button></div>
+    </form>
+  </div>
+
+  <div id="syncDlg" class="modal" hidden>
+    <h2>🎧 음원과 함께 재생</h2>
+    <p class="muted small">원곡 음원(MP3·M4A·WAV)이나 유튜브를 악보 재생에 맞춰 함께 틀어요. 구간 반복·속도 조절도 따라갑니다.</p>
+    <div class="row">
+      <label class="chip filepick">음원 파일 고르기<input type="file" id="syncFile" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg" hidden></label>
+    </div>
+    <div class="row"><input id="syncUrl" placeholder="유튜브 주소 (https://youtu.be/…)" style="flex:1"><button id="syncYt" class="chip">불러오기</button></div>
+    <p id="syncName" class="small"></p>
+    <div id="syncSetup" hidden>
+      <h4 class="sub">① 첫 박 맞추기</h4>
+      <div class="row"><button id="syncPrev" class="chip">▶ 음원 듣기</button><button id="syncTap" class="primary">지금이 1마디 첫 박!</button></div>
+      <div class="row"><label class="vol">첫 박 위치 <input id="syncOffset" type="number" step="0.05" min="0" style="width:90px"> 초</label>
+        <button class="mini" data-off="-0.1">−0.1</button><button class="mini" data-off="0.1">+0.1</button></div>
+      <h4 class="sub">② 빠르기 (원곡과 악보가 다를 때만)</h4>
+      <div class="row"><label class="vol">원곡 빠르기 ♩= <input id="syncBpm" type="number" min="20" max="300" placeholder="같음" style="width:80px"></label></div>
+      <label class="check"><input type="checkbox" id="syncMute"> 악보 소리는 끄고 음원만 듣기</label>
+    </div>
+    <div class="actions"><button type="button" id="syncOff" class="danger">연결 끊기</button><span class="spacer"></span><button type="button" data-close class="primary">완료</button></div>
+  </div>
+
+  <div id="devDlg" class="modal" hidden>
+    <h2>휴대폰에서 파일 받기</h2>
+    <div id="devBody"></div>
+    <div class="actions"><span class="spacer"></span><button type="button" data-close class="primary">닫기</button></div>
+  </div>
+
+  <div id="pcSendDlg" class="modal" hidden>
+    <h2>컴퓨터로 보내기</h2>
+    <p class="muted small">컴퓨터의 스코어메이트에서 <b>휴대폰에서 받기</b>를 누르면 QR 코드가 나와요. 그 QR 코드를 찍으면 고른 파일이 컴퓨터로 가요. <span class="nowrap">(같은 Wi‑Fi)</span></p>
+    <h4 class="sub">① 보낼 것 고르기</h4>
+    <div id="pcsList" class="pcs-list"></div>
+    <div class="row"><label class="chip filepick" data-icon="open">기기에서 파일 더 고르기<input type="file" id="pcsFile" multiple hidden></label></div>
+    <h4 class="sub">② 컴퓨터 화면의 QR 코드 찍기</h4>
+    <div class="mac-scan" id="pcsScan" hidden><video id="pcsVideo" playsinline muted></video><span class="muted small">QR 코드를 네모 안에 맞춰 주세요</span></div>
+    <p id="pcsState" class="small"></p>
+    <div class="actions"><button type="button" id="pcsRescan" class="chip" hidden>QR 다시 찍기</button><span class="spacer"></span><button type="button" id="pcsGo" class="primary" data-icon="qr">QR 찍고 보내기</button></div>
+  </div>
+
+  <div id="amtDlg" class="modal wide" hidden>
+    <h2>🎧 음악 듣고 자동 채보</h2>
+    <p class="muted small">음원이나 녹음을 듣고 음표와 리듬을 받아 적어요. 인공지능(Spotify Basic Pitch)이 이 기기 안에서 분석해서 인터넷이 없어도 돼요(유튜브 주소로 가져올 때만 인터넷이 필요해요). 악기 하나로 또렷하게 연주한 음원일수록 정확해요.</p>
+    <form id="amtForm" onsubmit="return false">
+      <h4 class="sub">① 음원 고르기</h4>
+      <div class="row">
+        <label class="chip filepick" data-icon="open">음원 파일 (MP3·M4A·WAV)<input type="file" id="amtFile" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.flac" hidden></label>
+        <button type="button" id="amtRec" class="chip">🎤 지금 녹음하기</button>
+        <select id="amtTakes" hidden aria-label="최근 녹음"><option value="">최근 내 연주 녹음 쓰기…</option></select>
+      </div>
+      <div class="row yt-row" id="amtYtRow"><input id="amtYt" type="url" inputmode="url" placeholder="유튜브 주소 붙여넣기 (https://youtu.be/…)" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" id="amtYtGo" class="chip primary" data-icon="play">유튜브에서 가져오기</button></div>
+      <p id="amtYtNote" class="muted small yt-note">🔗 유튜브 영상의 소리를 받아 채보해요 (10분까지). 직접 연주했거나 허락받은 영상을 개인 연습용으로 써 주세요. 악기 하나로 또렷하게 연주한 영상일수록 정확해요.</p>
+      <div id="amtYtCap" class="ytcap" hidden>
+        <div id="ytCapBox" class="ytcap-video"></div>
+        <div class="ytcap-bar">
+          <span class="ytcap-meter" title="들어오는 소리"><i id="ytCapLvl"></i></span>
+          <span id="ytCapTime" class="mono small">0:00</span>
+          <button type="button" id="ytCapStop" class="chip primary" disabled>여기까지 받기</button>
+          <button type="button" id="ytCapCancel" class="chip">그만두기</button>
+        </div>
+        <p id="ytCapMsg" class="small ytcap-msg"></p>
+      </div>
+      <div class="row" id="amtYtFix" hidden><button type="button" id="amtYtTool" class="chip">유튜브 도구 업데이트</button><span class="muted small">유튜브가 바뀌면 이걸 눌러 새로 받아요 (1분쯤)</span></div>
+      <p id="amtSrc" class="small"></p>
+      <h4 class="sub">② 어떤 음악인가요?</h4>
+      <div class="row amt-kinds">
+        <label class="check"><input type="radio" name="kind" value="piano" checked> 피아노 (양손, 화음)</label>
+        <label class="check"><input type="radio" name="kind" value="melody"> 멜로디 한 줄 (노래·관악기·바이올린)</label>
+        <label class="check"><input type="radio" name="kind" value="guitar"> 기타 (오선 + 타브)</label>
+      </div>
+      <label class="check"><input type="checkbox" id="amtChords" checked> <span>악보 위에 어울리는 <b>기타 코드</b>도 자동으로 적기 (카포 추천 포함)</span></label>
+      <div class="row"><button type="button" id="amtGo" class="primary" disabled>채보 시작</button></div>
+      <div id="amtProg" class="amt-prog" hidden><i></i><span></span></div>
+      <div id="amtStep2" hidden>
+        <h4 class="sub">③ 빠르기·박자 맞추기 <span class="muted small">(바꾸면 바로 다시 맞춰요)</span></h4>
+        <div class="row">
+          <label class="vol">빠르기 ♩= <input id="amtBpm" type="number" min="20" max="300" style="width:76px"></label>
+          <button type="button" class="mini" id="amtHalf" title="빠르기를 절반으로">÷2</button><button type="button" class="mini" id="amtDouble" title="빠르기를 두 배로">×2</button>
+          <label class="vol">박자 <select id="amtTs"><option>4/4</option><option>3/4</option><option>2/4</option><option>6/8</option><option>12/8</option><option>2/2</option></select></label>
+        </div>
+        <div class="row">
+          <span class="vol">첫 박</span><button type="button" class="mini" id="amtPrev" title="한 박 앞으로">◀ 한 박</button><button type="button" class="mini" id="amtNext" title="한 박 뒤로">한 박 ▶</button>
+          <label class="vol">음 감도 <input id="amtSens" type="range" min="0" max="1" step="0.05" value="0.5" style="width:110px"></label>
+        </div>
+        <div class="row">
+          <label class="vol">가장 짧은 음 <select id="amtGrid"><option value="auto">자동 (16분·셋잇단)</option><option value="120">16분음표</option><option value="240">8분음표</option><option value="160">셋잇단 8분</option></select></label>
+          <label class="check"><input type="checkbox" id="amtShort" checked> 아주 짧은 잡음 음 빼기</label>
+        </div>
+        <p id="amtInfo" class="amt-info"></p>
+        <p class="muted small">💡 박자가 반으로(두 배로) 잘못 잡히면 ÷2·×2를, 마디 시작이 어긋나면 "첫 박"을 눌러 주세요. 악보를 만든 뒤에도 원곡과 함께 들으며 고칠 수 있어요.</p>
+      </div>
+    </form>
+    <div class="actions"><button type="button" data-close>닫기</button><button type="button" id="amtMake" class="primary" disabled>악보 만들기</button></div>
+  </div>
+
+  <div id="recDlg" class="modal" hidden>
+    <h2>내 연주 녹음 · 비교</h2>
+    <p class="muted small">고른 음표(또는 처음)부터 악보를 재생하면서 마이크로 녹음해요. 끝나면 악보와 함께 들으며 박자·음을 비교할 수 있어요. 이어폰을 쓰면 악보 소리가 녹음에 섞이지 않아요.</p>
+    <label class="check"><input type="checkbox" id="recMute"> 녹음할 때 악보 소리 끄기 (메트로놈·커서만)</label>
+    <div class="row"><button id="recGo" class="primary" data-icon="record">녹음하며 연주</button><button id="recStop" class="chip">■ 멈추기</button></div>
+    <h4 class="sub">녹음한 것</h4>
+    <div id="recTakes" class="rec-takes"></div>
+    <div class="actions"><button type="button" data-close class="primary">닫기</button></div>
+  </div>
+
+  <div id="docsDlg" class="modal" hidden>
+    <h2>열린 악보</h2>
+    <p class="muted small">눌러서 바로 바꿔요. 바꿔도 각 악보의 고친 내용·되돌리기·보던 위치는 그대로예요. 닫아도 보관함에 남아 있어요.</p>
+    <div id="docsList" class="docs-list"></div>
+    <div class="actions"><button type="button" id="docsNew" class="chip" data-icon="new">다른 악보 열기·만들기</button><span style="flex:1"></span><button type="button" data-close class="primary">닫기</button></div>
+  </div>
+
+  <div id="aboutDlg" class="modal" hidden>
+    <h2>프로그램 정보 · 업데이트</h2>
+    <div id="aboutInfo"></div>
+    <h4 class="sub upd-only">업데이트</h4>
+    <p class="muted small upd-only">새로 받은 <b>scoremate.zip</b>을 고르면 터미널 없이 바로 새 버전으로 바뀌고, 저절로 다시 시작해요. (이 컴퓨터에서만 할 수 있어요. Dock 아이콘 동작까지 바뀌는 큰 업데이트는 안내에 따라 설치 스크립트를 다시 실행해 주세요)</p>
+    <label class="chip filepick primary-pick upd-only">새 버전 zip 고르기<input type="file" id="updFile" accept=".zip,application/zip" hidden></label>
+    <div class="actions"><button type="button" id="aboutLic" class="chip">오픈소스 라이선스 · 소스 코드</button><button type="button" data-close class="primary">닫기</button></div>
+  </div>
+
+  <div id="licDlg" class="modal" hidden>
+    <h2>오픈소스 라이선스 · 소스 코드</h2>
+    <div id="licMain">
+      <div class="lic-own">
+        <p><b>스코어메이트</b>는 <b>GNU AGPL-3.0</b> 자유 소프트웨어예요. 누구나 소스 코드를 받아 보고, 고치고, 같은 조건으로 나눌 수 있어요.</p>
+        <p class="muted small">이 프로그램은 쓸모 있기를 바라며 나누지만, <b>아무런 보증 없이</b> 제공돼요. 상품성이나 특정 목적에 맞는다는 보증도 하지 않아요. 자세한 내용은 라이선스 15·16조를 보세요.</p>
+        <p class="lic-src">소스 코드: <span id="licSrc"></span></p>
+        <button type="button" class="chip" data-lic="AGPL-3.0.txt">AGPL-3.0 전문 보기</button>
+      </div>
+      <h4 class="sub">함께 쓴 공개 부품</h4>
+      <p class="muted small">고마운 공개 부품들 덕분에 스코어메이트가 만들어졌어요. 이름을 누르면 라이선스 전문을 볼 수 있어요.</p>
+      <ul id="licList" class="lic-list"></ul>
+    </div>
+    <div id="licView" hidden>
+      <button type="button" class="chip" id="licBack">‹ 목록으로</button>
+      <pre id="licText" class="lic-text"></pre>
+    </div>
+    <div class="actions"><button type="button" id="licToAbout" class="chip">프로그램 정보로</button><button type="button" data-close class="primary">닫기</button></div>
+  </div>
+
+  <div id="tourDlg" class="modal" hidden>
+    <h2>스코어메이트 처음 안내</h2>
+    <div class="tour">
+      <div class="tour-slide" data-i="0"><span class="si big c-scan-bg" data-icon="camera" data-icon-size="34"></span><b>① 악보 가져오기</b><p>종이 악보는 <b>사진으로 찍고</b>, PDF·Guitar Pro·MIDI 파일은 <b>열기</b>로, 노래·연주는 <b>음악 듣고 자동 채보</b>로 가져와요.</p></div>
+      <div class="tour-slide" data-i="1" hidden><span class="si big c-practice-bg" data-icon="play" data-icon-size="34"></span><b>② 듣고 연습하기</b><p>▶를 누르면 고른 악기로 연주해요. <b>연습</b> 메뉴에서 구간 반복·속도 트레이너·카운트인, <b>음원</b>으로 원곡과 함께 들을 수 있어요.</p></div>
+      <div class="tour-slide" data-i="2" hidden><span class="si big c-chord-bg" data-icon="pencil" data-icon-size="34"></span><b>③ 고치고 꾸미기</b><p>음표를 누르고 ↑↓로 높이를 고쳐요. <b>입력 모드(N)</b>에서는 오선을 누르면 음이 들어가요. 오른쪽 <b>기호·가사</b>에서 코드 자동 추천도 돼요.</p></div>
+      <div class="tour-slide" data-i="3" hidden><span class="si big c-view-bg" data-icon="qr" data-icon-size="34"></span><b>④ 휴대폰에서 받기</b><p>휴대폰으로 찍은 악보 사진이나 파일은 위쪽 <b>휴대폰에서 받기</b>를 누르고 QR 코드를 찍어 보내면 이 컴퓨터에 바로 나타나요.</p></div>
+      <div class="tour-dots"><i class="on"></i><i></i><i></i><i></i></div>
+    </div>
+    <div class="actions"><button type="button" id="tourSkip">건너뛰기</button><span class="spacer"></span><button type="button" id="tourPrev" hidden>이전</button><button type="button" id="tourNext" class="primary">다음</button></div>
+  </div>
+
+  <div id="histDlg" class="modal" hidden>
+    <h2>되돌리기 목록</h2>
+    <p class="muted small">돌아가고 싶은 작업을 누르면 그 작업 전으로 한 번에 되돌려요.</p>
+    <div id="histList" class="hist-list"></div>
+    <div class="actions"><button type="button" id="histRedo">다시 실행</button><span class="spacer"></span><button type="button" data-close class="primary">닫기</button></div>
+  </div>
+
+  <div id="lyricDlg" class="modal" hidden>
+    <h2>가사 붙여넣기</h2>
+    <p class="muted small">선택한 음표(없으면 첫 음표)부터 차례로 나눠 넣어요. 쉼표와 붙임줄로 이어진 음은 건너뜁니다.<br>
+    영어는 띄어쓰기로 단어를, <b>-</b>로 음절을 나눠요 (twin-kle). 한 음을 건너뛰려면 <b>_</b> 를 쓰세요.</p>
+    <textarea id="lyricText" rows="6" placeholder="산토끼 토끼야 어디를 가느냐"></textarea>
+    <label class="check"><input type="checkbox" id="lyricKo" checked> 한글은 한 글자씩 한 음에</label>
+    <div class="actions">
+      <button type="button" id="lyricClear" class="danger" title="이 파트의 선택한 절 가사를 모두 지우기">이 절 지우기</button>
+      <span class="spacer"></span>
+      <button type="button" data-close>취소</button>
+      <button type="button" id="lyricApply" class="primary">넣기</button>
+    </div>
+  </div>
+
+  <div id="libDlg" class="modal wide" hidden>
+    <h2>내 악보 보관함</h2>
+    <div class="row"><input id="libSearch" placeholder="제목·파트로 찾기" style="flex:1"><button id="libSaveNow" class="primary">지금 악보 보관</button></div>
+    <p id="libWhere" class="muted small">편집한 악보는 자동으로 여기에 기록돼요.</p>
+    <div id="libList" class="lib-list"></div>
+    <div class="actions"><button type="button" data-close>닫기</button></div>
+  </div>
+
+  <div id="tunerDlg" class="modal" hidden>
+    <h2>튜너</h2>
+    <div class="tuner">
+      <div id="tnNote" class="tn-note">…</div>
+      <div class="tn-meter"><div class="tn-zero"></div><div id="tnNeedle" class="tn-needle"></div></div>
+      <div class="tn-scale"><span>-50</span><span>0</span><span>+50</span></div>
+      <p id="tnInfo" class="muted"></p>
+      <div id="tnStrings" class="tn-strings"></div>
+      <label class="muted small">기준음 A4 = <input id="tnA4" type="number" value="440" min="415" max="466" style="width:64px"> Hz</label>
+    </div>
+    <div class="actions"><button type="button" data-close class="primary">닫기</button></div>
+  </div>
+
+  <div id="trackDlg" class="modal" hidden>
+    <h2>열 트랙 고르기</h2>
+    <p class="muted small"><b id="trackFile"></b> — 필요한 트랙만 고르면 더 빨리 열려요.</p>
+    <div id="trackList" class="track-list"></div>
+    <div class="actions"><button type="button" id="trackNone">모두 해제</button><button type="button" id="trackAll">모두 선택</button><span class="spacer"></span><button type="button" id="trackCancel">취소</button><button type="button" id="trackOk" class="primary">열기</button></div>
+  </div>
+
+  <div id="tabSuggest" class="modal" hidden>
+    <h2>타브 악보로 보여요 🎸</h2>
+    <p id="tabSuggestInfo"></p>
+    <p>일반 악보 인식은 오선 전용이라 타브를 제대로 읽지 못해요. <b>타브 인식</b>으로 진행할까요?</p>
+    <div class="actions"><button type="button" id="tabSuggestForce">그래도 일반 인식</button><button type="button" id="tabSuggestGo" class="primary">타브 인식으로</button></div>
+  </div>
+
+  <div id="omrHelp" class="modal" hidden>
+    <h2>악보 인식 엔진이 필요해요</h2>
+    <p>PDF·사진 인식은 컴퓨터에서 <b>스코어메이트 서버</b>와 무료 오픈소스 인식 엔진 <b>Audiveris</b>가 실행 중일 때 동작합니다.</p>
+    <ol>
+      <li>Audiveris 설치: <code>audiveris.github.io</code> → Windows/Mac/Linux 설치 파일</li>
+      <li>스코어메이트 폴더에서 <code>run.bat</code>(Windows) 또는 <code>run.sh</code>(Mac/Linux) 실행</li>
+      <li>브라우저에서 <code>http://localhost:8765</code> 접속</li>
+    </ol>
+    <p class="muted">지금도 MusicXML/MXL 파일(MuseScore에서 내보낸 파일 등)은 <b>열기</b>로 바로 불러와 편집·전조·연주할 수 있어요.</p>
+    <div class="actions"><button data-close class="primary">확인</button></div>
+  </div>
+
+  <div id="help" class="modal wide" hidden>
+    <h2>사용법 · 단축키</h2>
+    <div class="cols">
+      <div>
+        <h4>기본 흐름</h4>
+        <ol>
+          <li><b>PDF·사진 인식</b>으로 악보를 불러오거나 <b>새 악보</b>를 만듭니다.</li>
+          <li>▶ 버튼(Space)으로 연주. 오른쪽 <b>파트·악기</b>에서 악기를 고르세요.</li>
+          <li><b>전조</b>에서 반음 단위 또는 목표 조성으로 옮깁니다.</li>
+          <li>틀린 음은 클릭 → ↑↓ 키로 고치고, <b>저장</b>으로 MusicXML 보관.</li>
+        </ol>
+        <h4>타브</h4>
+        <p><b>타브 인식</b>으로 PDF·사진 타브를, <b>열기</b>로 Guitar Pro 파일을 오선 악보로 바꿔요. 파트·악기의 <b>보기</b>에서 오선 + 타브를 함께 볼 수 있어요.</p>
+        <h4>코드 · 가사 · 기호</h4>
+        <p>음표를 고르고 <kbd>K</kbd>로 코드를, <kbd>Ctrl</kbd>+<kbd>L</kbd>로 가사를 넣어요. 가사는 띄어쓰기로 다음 음표, <b>-</b>로 음절을 이어요. <b>가사 붙여넣기</b>로 한글 가사를 한 번에 나눠 넣을 수 있어요. 셈여림·스타카토·이음줄은 <b>기호 팔레트</b>, 세뇨·코다·D.S.·괄호는 <b>마디</b> 칸에 있어요.</p>
+        <h4>촬영 · 원본 대조 · 휴대폰에서 받기</h4>
+        <p><b>📷 촬영</b>으로 여러 장을 찍어 한 번에 인식하고, <b>원본 대조</b>로 원본과 나란히 보며 빨간 점선(박자가 안 맞는 마디)부터 고치세요. <b>🎧 음원</b>으로 원곡과 함께 재생하고, <b>🎼 연주</b> 화면에서는 눌러서 넘겨요. 휴대폰의 사진·파일은 <b>휴대폰에서 받기</b>를 누르고 QR 코드를 찍어 보내면 이 컴퓨터로 와요.</p>
+        <h4>재생</h4>
+        <p>음표를 클릭한 뒤 ▶ 를 누르면 그 위치부터 연주합니다. 도돌이표·괄호·D.C.·D.S.·코다를 순서대로 따라가요.</p>
+      </div>
+      <div>
+        <h4>단축키 (MuseScore와 비슷)</h4>
+        <table class="keys">
+          <tr><td><kbd>N</kbd></td><td>입력 모드 켜기/끄기</td></tr>
+          <tr><td><kbd>C</kbd>~<kbd>B</kbd></td><td>음 입력 / 선택 음 바꾸기</td></tr>
+          <tr><td><kbd>Shift</kbd>+<kbd>C</kbd>~<kbd>B</kbd></td><td>화음으로 음 추가</td></tr>
+          <tr><td><kbd>1</kbd>~<kbd>7</kbd></td><td>64분 … 온음표 길이</td></tr>
+          <tr><td><kbd>.</kbd> / <kbd>0</kbd></td><td>점음표 / 쉼표</td></tr>
+          <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>반음 올림/내림</td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>↑</kbd><kbd>↓</kbd></td><td>옥타브 이동</td></tr>
+          <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd></td><td>화음 안에서 음 고르기</td></tr>
+          <tr><td><kbd>Shift</kbd>+<kbd>↑</kbd><kbd>↓</kbd></td><td>위/아래 보표로 이동</td></tr>
+          <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>이전/다음 음표</td></tr>
+          <tr><td><kbd>T</kbd></td><td>붙임줄</td></tr>
+          <tr><td><kbd>L</kbd></td><td>구간 반복 켜기/끄기</td></tr>
+          <tr><td><kbd>K</kbd></td><td>코드 넣기 (입력 후 Enter → 다음 음표)</td></tr>
+          <tr><td><kbd>PageDown</kbd> / <kbd>PageUp</kbd></td><td>쪽 넘기기 (악보 페달), 큰 악보는 다음 구간</td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd></td><td>가사 입력 (띄어쓰기 다음, - 음절 잇기, Enter 끝)</td></tr>
+          <tr><td><kbd>Shift</kbd>+클릭 / <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd></td><td>범위 선택</td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>C</kbd>·<kbd>X</kbd>·<kbd>V</kbd></td><td>복사 · 잘라내기 · 붙여넣기</td></tr>
+          <tr><td>TAB 입력에서 <kbd>0</kbd>~<kbd>9</kbd></td><td>프렛 번호 (↑↓ 줄, Alt+1~7 길이)</td></tr>
+          <tr><td><kbd>Delete</kbd></td><td>음 삭제(쉼표로)</td></tr>
+          <tr><td><kbd>Space</kbd></td><td>재생/일시정지</td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></td><td>되돌리기 / 다시</td></tr>
+        </table>
+      </div>
+    </div>
+    <div class="actions"><button data-close class="primary">닫기</button></div>
+  </div>
+</div>
+
+<script src="vendor/opensheetmusicdisplay.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/jsQR.js" defer></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
