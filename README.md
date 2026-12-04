@@ -42,6 +42,7 @@
 | **휴대폰에서 받기** | 컴퓨터의 **휴대폰에서 받기** → QR 코드를 휴대폰 카메라로 찍고 파일을 고르면 컴퓨터 화면에 바로 나타나요([열기]로 바로 열기). 받기 창을 연 동안만 받고, QR은 그때마다 새로 만들어져요 |
 | | 🎼 연주 화면(눌러서 넘기기), 블루투스 페달(PageDown/↓), 터치 크기 버튼 |
 | **용지** | 기본 **A4 세로** 쪽으로 그림 (A4 가로·레터·끝없이 이어서 선택 가능) — 화면 그대로 A4로 인쇄 |
+| **설치 편의 · 녹음 지연 보정 · 자동 시험 (6.6)** | **녹음**: 카운트인을 켜고 녹음해도 악보와 한 마디 어긋나지 않아요. 기기마다 다른 녹음 지연은 녹음 창의 **자동으로 재기**(딸깍 소리 8번)나 직접 입력으로 맞추고, 함께 들으며 🎧 음원의 ±로 맞춘 값도 기억해 다음 녹음부터 저절로 써요. **PC 설치**: `run.sh`·`run.bat`가 덜 만들어진 구성요소를 스스로 고치고, 빠진 부품은 설치 명령을 알려 줘요. 리눅스는 `install_audiveris_linux.sh`로 인식 엔진을 한 번에 설치하고, Windows는 `install_windows_app.bat`로 시작 메뉴·바탕화면 아이콘을 만들어요. **품질**: 화면 회귀 시험 14개를 저장소(`tests/`)에 넣고 GitHub에 올릴 때마다 저절로 돌려요. 실제 기기에서 확인할 것은 [실기기 시험 목록](mobile/실기기_시험_목록.md)에 정리했어요 |
 | **안정성·보안 다듬기 (6.5)** | 30가지를 고쳤어요. **화면**: 메뉴를 열어 둔 채 다른 메뉴를 바로 눌러도 제대로 열리고, 재생 버튼을 빠르게 두 번 눌러도 꼬이지 않아요. 여러 악보를 오가거나 닫을 때 내용이 섞이지 않고, 구간 반복은 악보마다 따로 기억해요. 바뀐 게 없으면 자동 저장을 다시 쓰지 않고, 저장에 실패하면 알려 드려요. **인식**: 두 인식 작업이 겹치면 차례로 하고, 빠른 엔진이 멈추면 앱 안 엔진으로 이어서 읽고, 오래 멈추면 알려 드려요. 새 사진 인식이 다른 악보의 원본 사진을 지우지 않아요. **소리·채보**: 붙임줄 중간부터 연주해도 소리가 나고, 정지하면 메트로놈·드럼도 바로 멈춰요. 셋잇단 MusicXML 저장, 박자가 바뀌는 MIDI 불러오기, 조가 바뀌는 곡의 이조가 정확해졌고, 자동 채보는 훨씬 빠르고 메모리를 덜 써요. 인터넷이 끊긴 동안 고친 보관함 악보가 덮어써지지 않아요. **보안**: 앱의 원격 디버깅을 끄고, PC 서버는 다른 사이트에서 오는 요청과 이상한 업데이트 파일을 막아요. Docker는 비밀번호를 걸어야 바깥에서 열려요. **접근성**: 창이 열리면 화면 읽기 프로그램이 대화상자로 알아들어요 |
 | **오픈소스 라이선스 화면 · 구글 플레이판 준비 (6.4)** | **더 보기 → 프로그램 정보 → 오픈소스 라이선스 · 소스 코드**에서 스코어메이트의 라이선스(AGPL-3.0), 소스 코드 주소, 함께 쓴 공개 부품과 라이선스 전문을 볼 수 있어요. 안드로이드는 이제 두 가지로 만들어요: 직접 설치하는 **APK**(지금과 같음)와 구글 플레이에 올리는 **AAB**(유튜브 틀면서 받아 적기·화면 녹화 권한은 빼고). 녹음·음원 파일로 받아 적기는 둘 다 그대로 |
 | **폰에서 연습·보기 메뉴가 안 열리던 문제 고침 (6.3)** | 폰 화면에서 위쪽 줄의 **[연습] [보기]**(옆으로 밀리는 줄 안의 메뉴)를 눌러도 목록이 보이지 않던 문제를 고쳤어요. 이제 메뉴 목록이 화면 맨 위 층에 떠서 세로·가로·작은 폰 모두에서 바로 보여요. 가로 화면처럼 아래 공간이 좁으면 목록을 손가락으로 위로 밀어 끝까지 볼 수 있어요. 목록 바깥을 누르면 닫혀요 |
@@ -86,10 +87,11 @@
 
 ## 휴대폰·태블릿 앱
 
-- **안드로이드**: 함께 받은 `ScoreMate-6.5.apk`를 휴대폰으로 보내 설치하면 끝.
+- **안드로이드**: 함께 받은 `ScoreMate-6.6.apk`를 휴대폰으로 보내 설치하면 끝.
 - **구글 플레이판(AAB)**: `mobile/build_play.sh` — 업로드 열쇠(`play-signing.properties`, `play-upload.jks`)를 `mobile/android`에 넣고 실행. 출시 순서는 [mobile/플레이스토어_출시_안내.md](mobile/플레이스토어_출시_안내.md)
 - **iPhone·iPad**: Mac에서 `mobile/build_ios.sh` 실행 → Xcode에서 ▶ (무료 Apple ID 가능, 7일마다 연장).
 - 자세한 순서와 컴퓨터로 보내는 방법: [mobile/앱_설치_안내.md](mobile/앱_설치_안내.md)
+- 새 버전을 낼 때 실제 기기에서 확인할 것: [mobile/실기기_시험_목록.md](mobile/실기기_시험_목록.md)
 
 ## 설치 및 실행
 
@@ -154,7 +156,7 @@ bash install_linux_app.sh
 - 앱 메뉴에 **스코어메이트** 아이콘이 생겨요. 누르면 서버가 뒤에서 켜지고 브라우저가 열려요(이미 켜져 있으면 브라우저만).
 - 프로그램은 `~/.local/share/ScoreMate`로 복사되므로 다운로드 폴더의 원본은 지워도 돼요.
 - 브라우저 탭을 닫으면 3분 뒤 서버가 저절로 꺼져요. 기록은 `~/.local/share/ScoreMate/server.log`.
-- PDF·사진 인식을 쓰려면 Audiveris 우분투용 `.deb`를 설치하세요(`sudo apt install -y ./Audiveris-…-ubuntu24.04-x86_64.deb`).
+- 설치 끝에 PDF·사진 인식 엔진(Audiveris)도 설치할지 물어봐요. 나중에 따로 설치하려면 scoremate 폴더에서 `bash install_audiveris_linux.sh` — 우분투 바탕 버전(24.04·22.04, elementary OS 8은 24.04)에 맞는 `.deb`를 받아 설치하고, 한글 가사 데이터도 고를 수 있어요.
 
 ### 한글 가사 인식 (선택)
 Audiveris가 가사·코드 글자를 읽을 때 기본은 영어예요. 한글 가사도 읽게 하려면 Tesseract 한국어 데이터를 설치하세요.
@@ -222,10 +224,12 @@ scoremate/
 ├─ run.bat / run.sh        실행 스크립트
 ├─ install_mac_app.sh      Mac 앱(Dock 아이콘) 설치
 ├─ install_linux_app.sh    리눅스 앱(앱 메뉴 아이콘) 설치
+├─ install_audiveris_linux.sh  리눅스용 인식 엔진(Audiveris) 설치 도우미
 ├─ install_windows_app.bat / .ps1  Windows 앱(시작 메뉴·바탕화면 아이콘) 설치
 ├─ uninstall_windows_app.bat  Windows 앱 지우기 (악보 보관함은 남김)
 ├─ mac/                    앱 아이콘
 ├─ server/app.py           웹 서버 + 악보 인식(Audiveris 연동)
+├─ server/launch.py        아이콘용 실행기 (켜져 있으면 브라우저만, 아니면 창 없이 서버 켜기)
 ├─ server/tabomr.py        타브(TAB) 인식기
 ├─ web/                    프로그램 화면 (브라우저에서 동작)
 │  ├─ index.html, css/
@@ -235,6 +239,7 @@ scoremate/
 │  ├─ js/app.js            화면·조작
 │  ├─ js/fretboard.js      기타 지판 보기
 │  ├─ js/tuner.js          튜너 (음 높이 찾기)
+│  ├─ js/latency.js        녹음 지연 재기 (딸깍 소리 찾기)
 │  ├─ js/midiimport.js     MIDI 불러오기
 │  ├─ js/gpexport.js       Guitar Pro 내보내기
 │  ├─ js/store.js          자동 저장·보관함 (브라우저 저장소)
@@ -247,9 +252,16 @@ scoremate/
 │  ├─ scripts/prepare-www.mjs  web/ + 기기 안 파이썬(Pyodide) + tabomr.py 모으기
 │  ├─ py/homr_web.py, py/homr/  앱 안 오선 악보 인식 (homr 연결)
 │  ├─ models/              오선 인식 모델 3개 (그림 분석·보표 읽기, 약 90MB)
-│  └─ build_android.sh, build_ios.sh, 앱_설치_안내.md
+│  └─ build_android.sh, build_ios.sh, 앱_설치_안내.md, 실기기_시험_목록.md
+├─ tests/                  자동 시험 (Playwright 화면 시험 · 단위 시험, tests/README.md)
+├─ .github/workflows/test.yml  GitHub에 올릴 때마다 자동 시험
 └─ Dockerfile
 ```
+
+## 자동 시험
+`bash tests/run_all.sh` — PC 서버와 앱 화면(`web/`을 앱처럼)을 띄워 Playwright로 화면 회귀 시험 14개를 돌려요
+(처음엔 `cd tests && npm ci && npx playwright install chromium`). 자세한 내용은 [tests/README.md](tests/README.md).
+GitHub에서는 `main`에 올리거나 PR을 열 때마다 `.github/workflows/test.yml`이 문법 검사·단위 시험과 함께 저절로 돌려요.
 
 ## 사용한 오픈소스
 - [OpenSheetMusicDisplay](https://opensheetmusicdisplay.org) (BSD-3) — 악보 렌더링

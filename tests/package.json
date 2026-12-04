@@ -1,0 +1,11 @@
+{
+  "name": "scoremate-tests",
+  "private": true,
+  "description": "스코어메이트 화면 회귀 시험 (Playwright)",
+  "scripts": {
+    "test": "bash run_all.sh"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}
