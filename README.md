@@ -112,6 +112,15 @@
 
 브라우저가 자동으로 열립니다. 안 열리면 주소창에 `http://localhost:8765` 를 입력하세요.
 
+### Windows: 시작 메뉴·바탕화면 아이콘으로 설치하기 (추천)
+scoremate 폴더에서 `install_windows_app.bat`을 더블클릭하세요. 한 번만 하면 돼요. (zip 파일이면 먼저 **압축 풀기**를 해 주세요)
+- 시작 메뉴와 바탕화면에 **스코어메이트** 아이콘이 생겨요. 누르면 검은 창 없이 서버가 뒤에서 켜지고 브라우저가 열려요(이미 켜져 있으면 브라우저만).
+- 프로그램은 `%LOCALAPPDATA%\ScoreMate`로 복사되므로 다운로드 폴더의 원본은 지워도 돼요.
+- 브라우저 탭을 닫으면 3분 뒤 서버가 저절로 꺼져요. 기록은 `%LOCALAPPDATA%\ScoreMate\server.log`.
+- "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누르세요.
+- PDF·사진 인식을 쓰려면 Audiveris Windows용 `.msi`를 설치하세요(위 2단계). 기본 위치(Program Files)에 설치하면 저절로 찾아요.
+- 지우려면 `uninstall_windows_app.bat`을 더블클릭하세요(`%LOCALAPPDATA%\ScoreMate` 폴더 안에도 있어요). 악보 보관함(`%USERPROFILE%\.scoremate`)은 지우지 않고 남겨 둬요.
+
 ### Mac: Dock 아이콘으로 설치하기 (추천)
 터미널에서 scoremate 폴더로 이동한 뒤 한 번만 실행하세요.
 ```bash
@@ -213,6 +222,8 @@ scoremate/
 ├─ run.bat / run.sh        실행 스크립트
 ├─ install_mac_app.sh      Mac 앱(Dock 아이콘) 설치
 ├─ install_linux_app.sh    리눅스 앱(앱 메뉴 아이콘) 설치
+├─ install_windows_app.bat / .ps1  Windows 앱(시작 메뉴·바탕화면 아이콘) 설치
+├─ uninstall_windows_app.bat  Windows 앱 지우기 (악보 보관함은 남김)
 ├─ mac/                    앱 아이콘
 ├─ server/app.py           웹 서버 + 악보 인식(Audiveris 연동)
 ├─ server/tabomr.py        타브(TAB) 인식기

@@ -701,7 +701,11 @@ async def update_app(request: Request, file: UploadFile = File(...)):
                            timeout=600, capture_output=True)
         except Exception as e:  # noqa: BLE001
             print(f"[업데이트] 구성요소 설치 실패(계속 진행): {e!r}", flush=True)
-        os.execv(sys.executable, [sys.executable] + sys.argv)
+        argv = [sys.executable] + sys.argv
+        if os.name == "nt":
+            # Windows의 execv는 인자를 따옴표로 묶지 않아, 사용자 폴더 이름에 빈칸이 있으면 경로가 쪼개짐
+            argv = [subprocess.list2cmdline([a]) for a in argv]
+        os.execv(sys.executable, argv)
 
     threading.Timer(0.8, restart).start()
     return {"ok": True, "version": newver, "files": count}
