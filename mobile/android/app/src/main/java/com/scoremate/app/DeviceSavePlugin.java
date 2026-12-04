@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
+import android.webkit.MimeTypeMap;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -52,8 +53,12 @@ public class DeviceSavePlugin extends Plugin {
     private void doSave(PluginCall call) {
         final String name = safeName(call.getString("name", "score"));
         final String data = call.getString("data", "");
-        final String mime = call.getString("mime", "application/octet-stream");
-        final boolean gallery = "gallery".equals(call.getString("where", "downloads"));
+        final boolean wantGallery = "gallery".equals(call.getString("where", "downloads"));
+        String m = call.getString("mime", "");
+        if (m == null) m = "";
+        // 종류가 비었거나 사진첩인데 그림 종류가 아니면 파일 이름(확장자)으로 정함
+        final String mime = (m.isEmpty() || (wantGallery && !m.startsWith("image/"))) ? mimeFromName(name, m) : m;
+        final boolean gallery = wantGallery && mime.startsWith("image/"); // 그림이 아니면 다운로드에
         getBridge().execute(() -> {
             try {
                 byte[] bytes = Base64.decode(data, Base64.DEFAULT);
@@ -113,6 +118,20 @@ public class DeviceSavePlugin extends Plugin {
         try (FileOutputStream out = new FileOutputStream(f)) { out.write(bytes); }
         MediaScannerConnection.scanFile(getContext(), new String[] { f.getAbsolutePath() }, new String[] { mime }, null);
         return (gallery ? Environment.DIRECTORY_PICTURES : Environment.DIRECTORY_DOWNLOADS) + "/" + FOLDER;
+    }
+
+    private static String mimeFromName(String name, String fallback) {
+        int dot = name.lastIndexOf('.');
+        String ext = dot >= 0 ? name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT) : "";
+        switch (ext) {
+            case "png": return "image/png";
+            case "jpg": case "jpeg": return "image/jpeg";
+            case "webp": return "image/webp";
+            case "gif": return "image/gif";
+        }
+        String t = ext.isEmpty() ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        if (t != null) return t;
+        return fallback.isEmpty() ? "application/octet-stream" : fallback;
     }
 
     private static String safeName(String s) {

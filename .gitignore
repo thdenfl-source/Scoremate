@@ -8,6 +8,7 @@ __pycache__/
 *.keystore
 *.p12
 play-signing.properties
+personal-signing.properties
 
 # 빌드 결과물 (다시 만들 수 있음)
 *.apk

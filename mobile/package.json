@@ -1,6 +1,6 @@
 {
   "name": "scoremate-mobile",
-  "version": "6.4.0",
+  "version": "6.5.0",
   "private": true,
   "description": "스코어메이트 휴대폰·태블릿 앱 (안드로이드·iOS)",
   "scripts": {

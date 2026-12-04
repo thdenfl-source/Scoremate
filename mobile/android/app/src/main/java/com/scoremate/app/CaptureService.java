@@ -45,6 +45,7 @@ public class CaptureService extends Service {
     private OutputStream out;
     private volatile long samples;
     private volatile float peak;
+    private boolean finished;
 
     @Override
     public IBinder onBind(Intent intent) { return null; }
@@ -52,8 +53,8 @@ public class CaptureService extends Service {
     @SuppressLint("MissingPermission") // 마이크 권한은 플러그인에서 먼저 받음
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        startAsForeground();
         try {
+            startAsForeground(); // 실패해도 앱이 꺼지지 않고 화면에 안내되게 try 안에서
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) throw new IllegalStateException("안드로이드 10 이상에서 돼요.");
             int code = intent.getIntExtra("code", 0);
             Intent data = Build.VERSION.SDK_INT >= 33 ? intent.getParcelableExtra("data", Intent.class) : intent.getParcelableExtra("data");
@@ -61,7 +62,7 @@ public class CaptureService extends Service {
             projection = mpm.getMediaProjection(code, data);
             if (projection == null) throw new IllegalStateException("녹음 허락을 받지 못했어요.");
             projection.registerCallback(new MediaProjection.Callback() {
-                @Override public void onStop() { go = false; }
+                @Override public void onStop() { projectionStopped(); }
             }, new Handler(Looper.getMainLooper()));
             AudioPlaybackCaptureConfiguration cfg = new AudioPlaybackCaptureConfiguration.Builder(projection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -111,6 +112,14 @@ public class CaptureService extends Service {
         else startForeground(7, n);
     }
 
+    /** 시스템(알림의 '중지' 등)이 화면 녹화를 끝냈을 때 — 받기를 멈추고 서비스도 닫음 */
+    private void projectionStopped() {
+        if (running != this) return; // 우리가 멈춘 경우(cleanup)는 이미 정리됨
+        go = false;
+        AudioCapturePlugin.stoppedBySystem();
+        new Thread(() -> { try { finish(0, false); } catch (Exception ignored) { } }, "yt-capture-stop").start();
+    }
+
     private void loop() {
         short[] buf = new short[RATE / 10];
         byte[] bytes = new byte[buf.length * 2];
@@ -119,7 +128,8 @@ public class CaptureService extends Service {
         int count = 0;
         while (go) {
             int n = record.read(buf, 0, buf.length);
-            if (n <= 0) continue;
+            if (n < 0) { go = false; break; } // 오류(기기 연결 끊김 등) — 계속 돌며 전지를 쓰지 않게
+            if (n == 0) continue;
             for (int i = 0; i < n; i++) {
                 short v = buf[i];
                 bytes[i * 2] = (byte) (v & 0xff);
@@ -142,7 +152,12 @@ public class CaptureService extends Service {
     }
 
     /** 멈추고 WAV로 저장 (trimStart초 앞부분 — 광고·준비 구간 — 은 잘라냄). save=false면 버림 */
-    File finish(double trimStart, boolean save) throws IOException {
+    synchronized File finish(double trimStart, boolean save) throws IOException {
+        if (finished) {
+            if (save) throw new IOException("화면 녹화가 중지되어 소리 받기가 이미 끝났어요.");
+            return null;
+        }
+        finished = true;
         go = false;
         try { if (thread != null) thread.join(2000); } catch (InterruptedException ignored) { }
         File wav = null;

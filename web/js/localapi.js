@@ -42,15 +42,15 @@ async function handleNative({ id, method, args }) {
     logOmr(`[엔진] ${method}`);
     if (method === 'load') result = await withTimeout(P.load(), 40000, '모델 준비가');
     else if (method === 'segment') {
-      const r = await P.segment({ data: u8ToB64(args.data), win: args.win });
+      const r = await withTimeout(P.segment({ data: u8ToB64(args.data), win: args.win }), 120000, '그림 분석이');
       result = b64ToU8(r.data);
     } else if (method === 'readStaves') {
       const c = args.cfg;
-      const r = await P.readStaves({ xs: args.xs.map((x) => u8ToB64(new Uint8Array(x.buffer))), shape: args.shape, maxSeqLen: c.max_seq_len, eos: c.eos_token, depth: c.depth, heads: c.heads, dim: c.dim });
+      const r = await withTimeout(P.readStaves({ xs: args.xs.map((x) => u8ToB64(new Uint8Array(x.buffer))), shape: args.shape, maxSeqLen: c.max_seq_len, eos: c.eos_token, depth: c.depth, heads: c.heads, dim: c.dim }), 300000, '보표 읽기가');
       result = r.tokens.map((t, k) => ({ toks: new Int32Array(b64ToU8(t).buffer), att: new Float32Array(b64ToU8(r.attention[k]).buffer) }));
     } else if (method === 'readStaff') {
       const c = args.cfg;
-      const r = await P.readStaff({ x: u8ToB64(new Uint8Array(args.x.buffer)), shape: args.shape, maxSeqLen: c.max_seq_len, eos: c.eos_token, depth: c.depth, heads: c.heads, dim: c.dim });
+      const r = await withTimeout(P.readStaff({ x: u8ToB64(new Uint8Array(args.x.buffer)), shape: args.shape, maxSeqLen: c.max_seq_len, eos: c.eos_token, depth: c.depth, heads: c.heads, dim: c.dim }), 120000, '보표 읽기가');
       result = { toks: new Int32Array(b64ToU8(r.tokens).buffer), att: new Float32Array(b64ToU8(r.attention).buffer) };
     }
     reply({ result });
@@ -169,6 +169,19 @@ async function runOmrNativePy(P, job, images, title) {
 function pyWorker() {
   if (!worker) {
     worker = new Worker(`${BASE}js/pyworker.js`);
+    // 작업자가 죽으면(메모리 부족 등) 기다리던 작업을 모두 실패로 알리고, 다음 요청 때 새로 만듦
+    const fail = (ev) => {
+      const why = '인식 도구가 갑자기 멈췄어요. 기기 메모리가 부족할 수 있어요 — 다른 앱을 닫고, 사진 수를 줄여 다시 해 보세요.';
+      console.warn('인식 작업자 오류', ev?.message || ev);
+      logOmr(`작업자 오류: ${ev?.message || '알 수 없음'}`);
+      for (const [id, job] of jobs) {
+        if (job.resolve) { jobs.delete(id); job.reject(new Error(why)); } else if (job.state === 'running') { job.state = 'error'; job.error = why; job.finished = Date.now(); }
+      }
+      try { worker?.terminate(); } catch (e) { /* */ }
+      worker = null; warmed = false;
+    };
+    worker.onerror = (ev) => { ev.preventDefault?.(); fail(ev); };
+    worker.onmessageerror = fail;
     worker.onmessage = (e) => {
       if (e.data.nativeReq) { handleNative(e.data.nativeReq); return; }
       const { id, progress, done, results, error, timing } = e.data;

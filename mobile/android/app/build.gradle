@@ -7,10 +7,11 @@ android {
         applicationId "com.scoremate.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        // 스코어메이트 버전 (저장소 맨 위 VERSION 파일, 예: 3.8 → 코드 380)
+        // 스코어메이트 버전 (저장소 맨 위 VERSION 파일, 예: 6.4 → 코드 60400, 6.10.2 → 61002)
         def smVersion = new File(rootDir, '../../VERSION').text.trim()
+        def smParts = (smVersion.tokenize('.') + ['0', '0', '0']).take(3).collect { (it.find(/\d+/) ?: '0') as int }
         versionName smVersion
-        versionCode((smVersion.tokenize('.')[0] as int) * 100 + (smVersion.tokenize('.')[1] as int) * 10)
+        versionCode(smParts[0] * 10000 + smParts[1] * 100 + smParts[2])
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters 'arm64-v8a' } // 64비트 휴대폰·태블릿용 (2017년 이후 기기 대부분, 앱 크기 절약)
         aaptOptions {
@@ -23,17 +24,22 @@ android {
     // 서명 열쇠 두 가지
     //  · personal: 직접 설치하는 APK용 (어느 컴퓨터에서 빌드해도 같은 열쇠라 새 버전을 덮어 설치할 수 있어요. 공개 저장소에는 올리지 않아요)
     //  · play: 구글 플레이 업로드용 — play-signing.properties(같은 폴더)에 열쇠 위치·비밀번호. 절대 공유하지 마세요
-    def personalKs = file('scoremate-personal.keystore')
+    // personal 열쇠 비밀번호는 personal-signing.properties(같은 폴더, 저장소에 안 올림)에 — 없으면 디버그 서명
+    def personalProps = new Properties()
+    def personalPropsFile = file('../personal-signing.properties')
+    if (personalPropsFile.exists()) personalPropsFile.withInputStream { personalProps.load(it) }
+    def personalKs = personalProps['storeFile'] ? new File(personalPropsFile.parentFile, personalProps['storeFile']) : null
+    def hasPersonal = personalKs != null && personalKs.exists()
     def playProps = new Properties()
     def playPropsFile = file('../play-signing.properties')
     if (playPropsFile.exists()) playPropsFile.withInputStream { playProps.load(it) }
     signingConfigs {
-        if (personalKs.exists()) {
+        if (hasPersonal) {
             personal {
                 storeFile personalKs
-                storePassword 'scoremate'
-                keyAlias 'scoremate'
-                keyPassword 'scoremate'
+                storePassword personalProps['storePassword']
+                keyAlias personalProps['keyAlias']
+                keyPassword personalProps['keyPassword']
             }
         }
         if (playProps['storeFile']) {
@@ -53,7 +59,7 @@ android {
         direct {
             dimension 'store'
             buildConfigField 'boolean', 'YT_CAPTURE', 'true'
-            signingConfig personalKs.exists() ? signingConfigs.personal : signingConfigs.debug // 열쇠가 없으면 디버그 서명
+            signingConfig hasPersonal ? signingConfigs.personal : signingConfigs.debug // 열쇠가 없으면 디버그 서명
         }
         play {
             dimension 'store'
@@ -63,7 +69,7 @@ android {
     }
     buildTypes {
         debug {
-            if (personalKs.exists()) signingConfig signingConfigs.personal
+            if (hasPersonal) signingConfig signingConfigs.personal
         }
         release {
             minifyEnabled false

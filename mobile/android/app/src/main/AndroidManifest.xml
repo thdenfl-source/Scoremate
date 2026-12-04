@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- usesCleartextTraffic: 같은 Wi‑Fi의 컴퓨터(스코어메이트 받기 창구)에 내부망 주소(http://192.168…)로 보내야 해서 켜 둠 -->
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

@@ -22,15 +22,30 @@ import java.util.concurrent.Executors;
  */
 @CapacitorPlugin(name = "OmrNative")
 public class OmrNativePlugin extends Plugin {
-    private OmrEngine engine;
-    private int threads = 1;
-    private final ExecutorService exec = Executors.newSingleThreadExecutor();
+    // 엔진·작업 줄은 앱 전체에서 하나만 — 화면(액티비티)이 다시 만들어져도 모델(93MB)을 다시 읽지 않고 그대로 씀
+    private static OmrEngine engine;
+    private static int threads = 1;
+    private static ExecutorService exec;
+
+    private static synchronized ExecutorService exec() {
+        if (exec == null) exec = Executors.newSingleThreadExecutor();
+        return exec;
+    }
 
     private byte[] asset(String path) throws Exception {
         try (InputStream in = getContext().getAssets().open(path)) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(1 << 20, in.available()));
+            // 앱 안 파일은 전체 크기를 알려 줌 → 딱 맞는 배열 하나에 바로 읽음 (복사 두 번 하지 않게)
+            int len = in.available();
+            byte[] data = new byte[len];
+            int off = 0, n;
+            while (off < len && (n = in.read(data, off, len - off)) > 0) off += n;
+            int more = in.read();
+            if (off == len && more < 0) return data;
+            // 크기를 다르게 알려 준 경우만 예전처럼 이어 읽기
+            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(1 << 20, off + (1 << 16)));
+            out.write(data, 0, off);
+            if (more >= 0) out.write(more);
             byte[] buf = new byte[1 << 16];
-            int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             return out.toByteArray();
         }
@@ -38,7 +53,7 @@ public class OmrNativePlugin extends Plugin {
 
     @PluginMethod
     public void load(PluginCall call) {
-        exec.execute(() -> {
+        exec().execute(() -> {
             try {
                 if (engine == null) {
                     threads = Math.max(1, Math.min(6, Runtime.getRuntime().availableProcessors()));
@@ -56,7 +71,7 @@ public class OmrNativePlugin extends Plugin {
 
     @PluginMethod
     public void segment(PluginCall call) {
-        exec.execute(() -> {
+        exec().execute(() -> {
             try {
                 byte[] gray = Base64.decode(call.getString("data", ""), Base64.NO_WRAP);
                 int win = call.getInt("win", 320);
@@ -73,7 +88,7 @@ public class OmrNativePlugin extends Plugin {
 
     @PluginMethod
     public void readStaff(PluginCall call) {
-        exec.execute(() -> {
+        exec().execute(() -> {
             try {
                 byte[] xb = Base64.decode(call.getString("x", ""), Base64.NO_WRAP);
                 float[] x = new float[xb.length / 4];

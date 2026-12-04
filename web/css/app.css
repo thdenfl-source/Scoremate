@@ -1225,8 +1225,8 @@ body.at-start .ver-tag:not([hidden]) { display: inline-block; }
 /* 펼친 메뉴는 화면 맨 위 층에 (폰의 옆으로 밀리는 줄 안에서 잘리지 않게) */
 .menu-portal { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
 .menu-portal .menu-pop { pointer-events: auto; }
-.menu-portal.open .menu-pop { display: flex; animation: fxMenuIn .42s var(--spring); }
-.menu-portal.closing .menu-pop { display: flex; animation: fxMenuOut .18s var(--ease-in) forwards; pointer-events: none; }
+.menu-portal .menu-pop.pop-open { display: flex; animation: fxMenuIn .42s var(--spring); }
+.menu-portal .menu-pop.pop-closing { display: flex; animation: fxMenuOut .18s var(--ease-in) forwards; pointer-events: none; }
 
 /* 오픈소스 라이선스 화면 */
 .lic-own { background: var(--accent-soft); border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; }

@@ -784,8 +784,25 @@ function trainerPct(n) {
   return t.step >= 0 ? Math.min(t.target, pct) : Math.max(t.target, pct);
 }
 
+// 재생 차례 번호 — 소리를 불러오는 사이 정지·악보 바꾸기가 있으면 그 재생은 시작하지 않음
+let playGen = 0;
+let playLoading = false;
+function cancelPendingPlay() {
+  playGen++;
+  if (!playLoading) return;
+  playLoading = false;
+  player.stop();
+  $('#btnPlay').classList.remove('loading');
+  setPlayBtn(false);
+}
+function setPlayBtn(on) {
+  $('#btnPlay').innerHTML = on ? ICON.pause : ICON.play;
+  $('#btnPlay').title = on ? '일시정지 (Space)' : '재생 (Space)';
+  $('#btnPlay').setAttribute('aria-label', on ? '일시정지' : '재생');
+}
 async function togglePlay() {
   if (player.playing) { pausePlay(); return; }
+  if (playLoading) { cancelPendingPlay(); status('재생 취소'); return; } // 불러오는 중에 한 번 더 누르면 취소
   if (photo.pending) { toast('아직 사진 속 음표를 읽고 있어요. 조금만 기다려 주세요.'); return; }
   if (practice.trainer.on && state.pausedTick == null) { state.tempoScale = trainerPct(0) / 100; state.timeline = null; syncTempoUI(); }
   const tl = getTimeline();
@@ -795,6 +812,8 @@ async function togglePlay() {
     if (seg) from = seg.start + M.eventOffset(state.score, state.sel);
   }
   const loop = loopRange(tl);
+  const gen = ++playGen;
+  playLoading = true;
   $('#btnPlay').classList.add('loading');
   status('악기 소리를 불러오는 중…');
   try {
@@ -814,32 +833,36 @@ async function togglePlay() {
         return state.timeline;
       },
     });
-    $('#btnPlay').innerHTML = ICON.pause;
-    $('#btnPlay').title = '일시정지 (Space)';
+    if (gen !== playGen) { if (player.playing) player.stop(); return; } // 그사이 정지·악보 바꾸기
+    playLoading = false;
+    setPlayBtn(true);
     state.playStatus = loop ? (practice.loopOn && practice.a != null ? `구간 반복 중 (${loopLabel()})` : '곡 전체 반복 중 (속도 트레이너)') : '연주 중';
     status(state.playStatus);
   } catch (e) {
-    toast(e.message, 'error');
+    if (gen === playGen) toast(e.message, 'error');
+  } finally {
+    if (gen === playGen) { playLoading = false; $('#btnPlay').classList.remove('loading'); }
   }
-  $('#btnPlay').classList.remove('loading');
 }
 
 function pausePlay() {
   if (rec.on) { rec.on = false; rec.mr?.stop(); $('#recBadge').hidden = true; }
   state.pausedTick = player.currentTick();
+  cancelPendingPlay();
   player.stop();
   syncStop();
-  $('#btnPlay').innerHTML = ICON.play;
+  setPlayBtn(false);
   $('#countBadge').hidden = true;
   status('일시정지');
 }
 
 function stopPlay() {
   if (rec.on) { rec.on = false; rec.mr?.stop(); $('#recBadge').hidden = true; }
+  cancelPendingPlay();
   player.stop();
   syncStop();
   state.pausedTick = null;
-  $('#btnPlay').innerHTML = ICON.play;
+  setPlayBtn(false);
   $('#countBadge').hidden = true;
   try { osmd.cursor.hide(); } catch (e) { /* */ }
   $('#progress').value = 0;
@@ -1021,7 +1044,11 @@ async function loadScoreObject(score, name = '악보', { replace = false } = {})
   state.score = score;
   state.sel = null;
   state.viewFrom = 0;
-  if (state.fromScan) { state.fromScan = false; state.suspectOn = true; } else { state.suspectOn = false; state.orig = null; $('#btnOrig').hidden = true; toggleOriginal(false); }
+  // 원본 사진: 바로 연주(사진을 먼저 띄움)나 같은 악보 바꾸기일 때만 이어 쓰고, 새 악보는 비워 둠 (전 악보 사진은 그 탭 것)
+  const keepOrig = replace || (state.fromScan && photo.pending);
+  state.suspectOn = !!state.fromScan;
+  state.fromScan = false;
+  if (!keepOrig) { state.orig = null; $('#btnOrig').hidden = true; toggleOriginal(false); }
   state.fileName = name.replace(/\.(musicxml|xml|mxl|pdf|png|jpe?g|tiff?|gp|gpx|gp3|gp4|gp5)$/i, '');
   if (!score.title) score.title = state.fileName;
   await render({ keepScroll: false });
@@ -1457,6 +1484,7 @@ function openExport() {
 }
 async function exportWav() {
   closeModal();
+  stopPlay();
   await showBusy('소리 파일(WAV) 만드는 중…', '악기 소리 준비', '곡 길이에 따라 몇 초~1분 정도 걸려요.');
   try {
     const tl = buildTimeline(state.score, { tempoScale: state.tempoScale });
@@ -1484,6 +1512,8 @@ async function printParts() {
   const full = state.score;
   const sel = state.sel;
   const wasAll = state.viewAll;
+  state.printing = true; // 인쇄용으로 일부 파트만 그리는 동안 자동 저장 멈춤
+  clearTimeout(autosaveTimer);
   if (state.vr) { state.viewAll = true; await showBusy('인쇄용으로 악보 전체를 그리는 중…', '큰 악보라 잠시 걸려요'); }
   if (pick.length < full.parts.length) {
     state.score = { ...full, parts: pick.map((i) => full.parts[i]) };
@@ -1498,6 +1528,7 @@ async function printParts() {
     window.removeEventListener('afterprint', restore);
     const need = state.score !== full || state.viewAll !== wasAll;
     state.score = full; state.sel = sel; state.viewAll = wasAll;
+    state.printing = false;
     if (need) await render();
   };
   window.addEventListener('afterprint', restore);
@@ -1525,7 +1556,8 @@ function chooseTracks(tracks, name) {
       <span class="tname">${escHtml(t.name)}</span><span class="tkind">${t.kind} · 음 ${t.notes}개</span></label>`).join('');
     $('#trackFile').textContent = name;
     showModal('#trackDlg');
-    const done = (v) => { closeModal(); resolve(v); };
+    modalCloseHook = () => resolve(null); // X·Esc·바깥 눌러 닫아도 '취소'로
+    const done = (v) => { modalCloseHook = null; closeModal(); resolve(v); };
     $('#trackAll').onclick = () => $$('#trackList input').forEach((c) => { c.checked = true; });
     $('#trackNone').onclick = () => $$('#trackList input').forEach((c) => { c.checked = false; });
     $('#trackCancel').onclick = () => done(null);
@@ -1540,15 +1572,41 @@ const escHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<':
 
 // ───── 자동 저장 · 복구 ─────
 let autosaveTimer = null;
+// 마지막으로 저장한 내용의 지문 (악보마다) — 바뀐 게 없으면 다시 쓰지 않음
+const savedSig = new Map();
+function scoreSig(score = state.score) {
+  let str; try { str = JSON.stringify(score) + '|' + (state.fileName || ''); } catch (e) { return null; }
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return `${str.length}:${h >>> 0}`;
+}
+const needsSave = () => !!state.score && savedSig.get(state.docId || '') !== scoreSig();
+let autosaveFailAt = 0;
+function markDirty() { state.dirty = true; scheduleAutosave(); }
 function scheduleAutosave() {
   if (!state.dirty) return;
   clearTimeout(autosaveTimer);
-  autosaveTimer = setTimeout(async () => {
-    const ok = await S.kvSet('autosave', { score: state.score, fileName: state.fileName, docId: state.docId, savedAt: Date.now() });
-    if (ok) $('#saveInfo').textContent = `자동 저장됨 ${new Date().toTimeString().slice(0, 5)}`;
-    if (state.docId) saveToLibrary(true);
-    persistTabs();
-  }, 1200);
+  autosaveTimer = setTimeout(runAutosave, 1200);
+}
+async function runAutosave() {
+  if (!state.dirty || !state.score || state.printing) return;
+  const doc = state.docId || '';
+  const sig = scoreSig();
+  if (sig && savedSig.get(doc) === sig) return; // 바뀐 게 없음
+  const ok = await S.kvSet('autosave', { score: state.score, fileName: state.fileName, docId: state.docId, savedAt: Date.now() });
+  const libOk = state.docId ? await saveToLibrary(true) : true;
+  persistTabs();
+  if (ok && libOk) {
+    if (sig) savedSig.set(doc, sig);
+    autosaveFailAt = 0;
+    $('#saveInfo').textContent = `자동 저장됨 ${new Date().toTimeString().slice(0, 5)}`;
+  } else {
+    $('#saveInfo').textContent = '자동 저장 못 함';
+    if (Date.now() - autosaveFailAt > 60000) {
+      autosaveFailAt = Date.now();
+      toast('자동 저장을 하지 못했어요. 기기 저장 공간이 부족한지 확인하고, 중요한 악보는 [저장]으로 내보내 두세요.', 'error', 7000);
+    }
+  }
 }
 
 // ───── 창을 내려놓았다 돌아와도 그대로 ─────
@@ -1565,7 +1623,7 @@ function saveUiState() {
 async function flushAutosave() {
   clearTimeout(autosaveTimer);
   persistTabs(true);
-  if (!state.dirty || !state.score) return;
+  if (!state.dirty || !state.score || state.printing) return;
   await S.kvSet('autosave', { score: state.score, fileName: state.fileName, docId: state.docId, savedAt: Date.now() });
 }
 
@@ -1582,7 +1640,20 @@ function tabSnap() {
   s.viewFrom = state.vr?.from ?? state.viewFrom ?? 0;
   s.scrollTop = $('#scoreWrap').scrollTop;
   s.pausedTick = state.pausedTick;
+  s.loop = { a: practice.a, b: practice.b, on: practice.loopOn };
   return s;
+}
+// 악보를 바꿀 때: 구간 반복은 악보마다 따로, 연결한 음원은 그 악보에만 맞으니 끊기
+function applyTabPractice(lp) {
+  practice.a = lp?.a ?? null; practice.b = lp?.b ?? null;
+  practice.loopOn = !!lp?.on && practice.a != null;
+  updatePractice();
+}
+function dropDocMedia() {
+  if (typeof sync === 'undefined' || !sync.kind) return;
+  const n = sync.name;
+  syncDisconnect();
+  if (n) toast(`연결했던 음원 "${n}"은(는) 전 악보용이라 연결을 끊었어요.`);
 }
 function curTab() { return tabs.list.find((t) => t.key === tabs.cur) || null; }
 function tabInfo(t) { return t.key === tabs.cur ? { score: state.score, fileName: state.fileName, docId: state.docId, dirty: state.dirty } : t.snap; }
@@ -1591,7 +1662,7 @@ function stashCurrent() {
   const t = curTab();
   if (!t || !state.score || !state.docId) return;
   clearTimeout(autosaveTimer);
-  if (state.dirty) { try { saveToLibrary(true); } catch (e) { /* */ } }
+  if (state.dirty && needsSave()) saveToLibrary(true).catch(() => {});
   t.snap = tabSnap();
   t.at = Date.now();
 }
@@ -1603,6 +1674,8 @@ function beginNewDoc() {
   tabs.list.push(t);
   tabs.cur = t.key;
   state.history = []; state.future = []; state.range = null; state.pausedTick = null; state.omrResults = null;
+  applyTabPractice(null);
+  dropDocMedia();
   // 너무 많으면 가장 오래 안 본 악보부터 닫기 (보관함에는 남아 있음)
   while (tabs.list.length > TAB_MAX) {
     const old = tabs.list.filter((x) => x.key !== tabs.cur).sort((a, b) => a.at - b.at)[0];
@@ -1627,28 +1700,35 @@ async function switchTab(key) {
   stopPlay();
   if (photo.on) setPhotoMode(false);
   stashCurrent();
+  await restoreTab(t);
+  renderTabs();
+  saveUiState();
+  persistTabs();
+  haptic('light');
+  status(`"${tabTitle(state)}" 악보로 바꿨어요.`);
+}
+// 보관해 둔 악보를 지금 악보로 (상태 바꾸기는 기다림 없이 한 번에 → 중간에 다른 동작이 끼어도 안 섞임)
+async function restoreTab(t) {
   const s = t.snap;
   for (const k of TAB_KEYS) state[k] = s[k];
   state.pausedTick = s.pausedTick ?? null;
   state.history = state.history || []; state.future = state.future || [];
   state.inputMode = false;
   t.snap = null; t.at = Date.now();
-  tabs.cur = key;
+  tabs.cur = t.key;
+  applyTabPractice(s.loop);
+  dropDocMedia();
   if (state.sel && !M.getEvent(state.score, state.sel)) state.sel = null;
   toggleOriginal(false);
   $('#btnOrig').hidden = !state.orig;
   hideStart(true);
   fxEnter($('#score'));
   await render({ keepScroll: false });
+  if (tabs.cur !== t.key) return; // 그리는 사이 다른 악보로 바뀜
   $('#scoreWrap').scrollTop = s.scrollTop || 0;
   updatePhotoBtn();
   if (!state.orig) loadPhotos();
   else if (LA.STANDALONE && state.score.view !== 'score' && scoreHasPhotoPos()) setPhotoMode(true);
-  renderTabs();
-  saveUiState();
-  persistTabs();
-  haptic('light');
-  status(`"${tabTitle(state)}" 악보로 바꿨어요.`);
 }
 // 닫기 — 고친 내용은 보관함에 남아요
 async function closeTab(key) {
@@ -1665,36 +1745,30 @@ async function closeTab(key) {
   stopPlay();
   if (photo.on) setPhotoMode(false);
   clearTimeout(autosaveTimer);
-  if (state.dirty && state.docId) { try { await saveToLibrary(true); } catch (e) { /* */ } }
-  const a = await S.kvGet('autosave');
-  if (a?.docId && a.docId === state.docId) await S.kvDel('autosave');
+  const closedDoc = state.docId;
+  // 저장할 내용은 지금 바로 떠 두고(기다리지 않음), 화면은 곧바로 다음 악보로 → 저장하는 사이 탭을 눌러도 안 꼬임
+  const saving = (state.dirty && state.docId && needsSave()) ? saveToLibrary(true).catch(() => false) : Promise.resolve(true);
   tabs.list = tabs.list.filter((x) => x !== t);
   const next = tabs.list.slice().sort((x, y) => y.at - x.at)[0];
+  tabs.cur = null; // 닫은 악보는 다시 보관하지 않음
   if (next) {
-    tabs.cur = null; // 닫은 악보는 다시 보관하지 않음
-    const s = next.snap;
-    tabs.cur = next.key;
-    for (const k of TAB_KEYS) state[k] = s[k];
-    state.history = state.history || []; state.future = state.future || [];
-    next.snap = null; next.at = Date.now();
-    toggleOriginal(false);
-    $('#btnOrig').hidden = !state.orig;
-    hideStart(true);
-    await render({ keepScroll: false });
-    $('#scoreWrap').scrollTop = s.scrollTop || 0;
-    updatePhotoBtn();
-    if (!state.orig) loadPhotos();
-    toast(`"${title}"을(를) 닫았어요 (보관함에 있어요). 지금은 "${tabTitle(state)}".`);
+    await restoreTab(next);
+    if (tabs.cur === next.key) toast(`"${title}"을(를) 닫았어요 (보관함에 있어요). 지금은 "${tabTitle(state)}".`);
   } else {
     // 마지막 악보 → 시작 화면
-    tabs.cur = null;
     state.docId = null; state.dirty = false; state.history = []; state.future = []; state.sel = null; state.range = null;
     state.orig = null; $('#btnOrig').hidden = true; toggleOriginal(false);
+    applyTabPractice(null); dropDocMedia();
     state.score = demoScore();
     showStart();
     toast(`"${title}"을(를) 닫았어요. 보관함에 남아 있어요.`);
   }
   renderTabs(); persistTabs(); saveUiState();
+  // 닫은 악보의 '이어서 하기' 기록 정리 (저장이 끝난 뒤, 그 악보 것일 때만)
+  const ok = await saving;
+  if (!ok) toast(`"${title}"을(를) 보관함에 저장하지 못했어요. 기기 저장 공간을 확인해 주세요.`, 'error', 6000);
+  const a = await S.kvGet('autosave');
+  if (ok && closedDoc && a?.docId === closedDoc && state.docId !== closedDoc) await S.kvDel('autosave');
 }
 // 보관함·최근 목록·이어서 하기로 열 때: 이미 열려 있으면 그 악보로 바꾸기만
 async function openStoredDoc(score, title, docId, { busy } = {}) {
@@ -1807,7 +1881,7 @@ function setupTabs() {
   $('#docsNew').onclick = () => { closeModal(); showStart(); };
   document.addEventListener('keydown', (e) => {
     if (!e.altKey || e.ctrlKey || e.metaKey || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
-    if (e.target.closest('input, textarea, select, [contenteditable]') || $$('.modal').some((m) => !m.hidden)) return;
+    if (e.target.closest('input, textarea, select, [contenteditable]') || $$('.modal').some((m) => !m.hidden) || !$('#overlay').hidden) return;
     e.preventDefault();
     stepTab(e.key === 'ArrowLeft' ? -1 : 1);
   });
@@ -1871,6 +1945,8 @@ async function saveToLibrary(quiet = false) {
   const parts = state.score.parts.map((p) => p.name).filter(Boolean).join(', ');
   const ok = await S.libPut({ id: state.docId, title: state.score.title || state.fileName || '악보', parts, measures: state.score.parts[0]?.measures.length || 0, updatedAt: Date.now(), score: state.score });
   if (!quiet && ok) toast('보관함에 저장했어요.', 'ok');
+  if (!quiet && !ok) toast('보관함에 저장하지 못했어요. 기기 저장 공간을 확인해 주세요.', 'error');
+  return !!ok;
 }
 
 
@@ -2129,6 +2205,8 @@ async function recognize(file, { url = 'api/omr', fields = {}, loadOpts = {}, ki
     // 2) 끝날 때까지 2초마다 진행 상황 확인
     let data;
     let fails = 0;
+    let lastSeen = ''; let lastMove = Date.now();
+    const STALL_MS = 8 * 60 * 1000; // 8분 동안 진행이 전혀 없으면 멈춘 것으로 보고 끝냄
     for (;;) {
       await new Promise((res) => setTimeout(res, LA.STANDALONE ? 400 : 2000)); // 앱(기기 안 인식)은 끝나자마자 알아채게
       let s;
@@ -2141,6 +2219,9 @@ async function recognize(file, { url = 'api/omr', fields = {}, loadOpts = {}, ki
         if (e instanceof TypeError && ++fails < 4) continue; // 잠깐의 연결 끊김은 다시 시도
         throw netErr(e);
       }
+      const seen = `${s.state}|${s.progress || ''}`;
+      if (seen !== lastSeen) { lastSeen = seen; lastMove = Date.now(); }
+      else if (s.state !== 'queued' && Date.now() - lastMove > STALL_MS) throw new Error('인식이 오래 멈춰 있어서 그만두었어요. 앱을 다시 켜고, 사진 수를 줄이거나 더 밝게 찍어서 다시 해 보세요.');
       if (s.state === 'queued') $('#ovTime').textContent = '앞의 인식 작업이 끝나기를 기다리는 중…';
       if (s.progress) $('#ovTitle').textContent = s.progress;
       if (s.state === 'done') { data = s; break; }
@@ -2183,8 +2264,9 @@ async function recognize(file, { url = 'api/omr', fields = {}, loadOpts = {}, ki
       if (data.timing) status(`인식 ${secs}초 — ${data.timing}`);
     }
   } catch (e) {
+    state.fromScan = false;
     toast(e.message, 'error');
-    if (photoPlay) finishPhotoPlay(false);
+    if (photoPlay) await finishPhotoPlay(false);
   } finally {
     clearInterval(timer);
     ov.hidden = true;
@@ -2344,8 +2426,32 @@ function toast(msg, kind = '', ms = 0) {
   clearTimeout(toastTimer);
 }
 
-function showModal(id) { $$('.modal').forEach((m) => { if (`#${m.id}` !== id) hideNow(m); }); $(id).hidden = false; $('#modalBg').hidden = false; }
-function closeModal() { stopTuner(); stopPcsScan(); stopInbox(); if (ytCap.on) ytCapAbort(); if (!player.playing && typeof mediaPlaying === 'function' && sync.kind && mediaPlaying()) { mediaPause(); $('#syncPrev').textContent = '▶ 음원 듣기'; } $$('.modal').forEach((m) => { m.hidden = true; }); $('#modalBg').hidden = true; }
+// 창을 닫을 때(확인·X·Esc·바깥 누르기 모두) 한 번 불리는 정리 함수
+let modalCloseHook = null;
+let modalReturnFocus = null;
+function runModalCloseHook() { const h = modalCloseHook; modalCloseHook = null; if (h) { try { h(); } catch (e) { console.error(e); } } }
+function showModal(id) {
+  const m = $(id);
+  if (modalCloseHook && m.hidden) runModalCloseHook();
+  if ($('#modalBg').hidden) modalReturnFocus = document.activeElement;
+  $$('.modal').forEach((x) => { if (x !== m) hideNow(x); });
+  // 화면 읽기 프로그램용: 대화상자 표시와 제목 연결, 초점은 창 안으로
+  m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
+  if (!m.hasAttribute('tabindex')) m.setAttribute('tabindex', '-1');
+  const h = m.querySelector('h2, h3');
+  if (h) { if (!h.id) h.id = `${m.id}Title`; m.setAttribute('aria-labelledby', h.id); }
+  m.hidden = false; $('#modalBg').hidden = false;
+  setTimeout(() => { if (!m.hidden && !m.contains(document.activeElement)) { try { m.focus({ preventScroll: true }); } catch (e) { /* */ } } }, 30);
+}
+function closeModal() {
+  runModalCloseHook();
+  stopTuner(); stopPcsScan(); stopInbox(); amtStopMic(); if (ytCap.on) ytCapAbort();
+  if (!player.playing && typeof mediaPlaying === 'function' && sync.kind && mediaPlaying()) { mediaPause(); $('#syncPrev').textContent = '▶ 음원 듣기'; }
+  const wasOpen = !$('#modalBg').hidden;
+  $$('.modal').forEach((m) => { m.hidden = true; }); $('#modalBg').hidden = true;
+  if (wasOpen && modalReturnFocus?.isConnected && (document.activeElement === document.body || document.activeElement?.closest?.('.modal'))) { try { modalReturnFocus.focus({ preventScroll: true }); } catch (e) { /* */ } }
+  modalReturnFocus = null;
+}
 
 function updateStatus() {
   const s = state.sel;
@@ -2552,6 +2658,7 @@ function buildKeyboard() {
 }
 
 function onKey(e) {
+  if (!$('#overlay').hidden) { if (!['Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) e.preventDefault(); return; } // 처리 중에는 단축키 막기
   if (e.target.closest('input, select, textarea') || !$('#modalBg').hidden) {
     if (e.key === 'Escape') closeModal();
     return;
@@ -3304,7 +3411,7 @@ async function setOriginal(files, isPdf) {
     }
   } catch (e) { console.warn('원본 페이지 준비 실패', e); }
   if (!pages.length) return;
-  for (const u of state.orig?.pages || []) if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+  revokeOrig(state.orig);
   state.orig = { pages, zoom: state.orig?.zoom || 1 };
   $('#btnOrig').hidden = false;
   renderOriginal();
@@ -3666,23 +3773,27 @@ function closeMenus(except = null) {
 function closeMenu(m) {
   if (!m.classList.contains('open')) return;
   m.classList.remove('open');
-  const portal = portalFor();
-  const back = () => { if (!m.classList.contains('open') && m._pop.parentElement !== m) m.appendChild(m._pop); portal.classList.remove('open', 'closing'); };
-  portal.classList.remove('open');
+  $('.menu-btn', m)?.setAttribute('aria-expanded', 'false');
+  const pop = m._pop;
+  // 목록마다 따로 열림·닫힘 표시 (한 메뉴가 닫히는 동안 다른 메뉴가 열려도 서로 건드리지 않게)
+  const back = () => { pop.classList.remove('pop-open', 'pop-closing'); if (!m.classList.contains('open') && pop.parentElement !== m) m.appendChild(pop); };
+  pop.classList.remove('pop-open');
   clearTimeout(m._fxT);
   if (reduceMotion()) { back(); return; }
-  m.classList.add('closing'); portal.classList.add('closing');
+  m.classList.add('closing'); pop.classList.add('pop-closing');
   m._fxT = setTimeout(() => { m.classList.remove('closing'); back(); }, 190);
 }
 function openMenu(m) {
   const portal = portalFor();
-  clearTimeout(m._fxT); m.classList.remove('closing'); portal.classList.remove('closing');
-  portal.appendChild(m._pop);
+  const pop = m._pop;
+  clearTimeout(m._fxT); m.classList.remove('closing'); pop.classList.remove('pop-closing');
+  portal.appendChild(pop);
   // 단추가 있는 줄의 확대 비율(글씨 크기 설정) 그대로
   const btn = $('.menu-btn', m);
   const z = btn.offsetHeight ? btn.getBoundingClientRect().height / btn.offsetHeight : 1;
   portal.style.zoom = Math.abs(z - 1) > 0.01 ? String(z) : '';
-  m.classList.add('open'); portal.classList.add('open');
+  m.classList.add('open'); pop.classList.add('pop-open');
+  btn.setAttribute('aria-expanded', 'true');
   placeMenu(m);
 }
 function setupMenus() {
@@ -3691,6 +3802,7 @@ function setupMenus() {
     const btn = $('.menu-btn', m);
     btn.insertAdjacentHTML('beforeend', `<span class="chev">${ICO('chevron', 14)}</span><span class="menu-dot" aria-hidden="true"></span>`);
     btn.setAttribute('aria-haspopup', 'true');
+    btn.setAttribute('aria-expanded', 'false');
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const open = !m.classList.contains('open');
@@ -4256,12 +4368,12 @@ async function startRecording() {
     rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
   } catch (e) { return toast('마이크를 쓸 수 없어요. 브라우저에서 마이크 권한을 허용해 주세요.', 'error'); }
   const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || '';
-  rec.mr = new MediaRecorder(rec.stream, mime ? { mimeType: mime } : undefined);
+  try { rec.mr = new MediaRecorder(rec.stream, mime ? { mimeType: mime } : undefined); } catch (e) { rec.stream.getTracks().forEach((t) => t.stop()); rec.stream = null; return toast(`이 기기에서는 녹음을 시작하지 못했어요: ${e.message}`, 'error'); }
   rec.chunks = [];
   rec.mr.ondataavailable = (e) => { if (e.data.size) rec.chunks.push(e.data); };
   rec.mr.onstop = () => {
     const blob = new Blob(rec.chunks, { type: rec.mr.mimeType || 'audio/webm' });
-    rec.takes.unshift({ blob, url: URL.createObjectURL(blob), at: new Date(), startSec1: rec.startSec1, scale: rec.scale, ext: /mp4/.test(blob.type) ? 'm4a' : 'webm' });
+    rec.takes.unshift({ blob, at: new Date(), startSec1: rec.startSec1, scale: rec.scale, ext: /mp4/.test(blob.type) ? 'm4a' : 'webm' });
     rec.takes = rec.takes.slice(0, 6);
     rec.stream.getTracks().forEach((t) => t.stop());
     renderTakes();
@@ -4302,7 +4414,7 @@ function renderTakes() {
       if (b.dataset.take === 'save') return download(`내연주-${t.at.toTimeString().slice(0, 8).replace(/:/g, '')}.${t.ext}`, t.blob, t.blob.type);
       // 녹음을 '음원'으로 연결해서 악보 커서와 맞춰 재생
       syncDisconnect();
-      sync.audio = new Audio(t.url); sync.kind = 'audio'; sync.name = `내 연주 ${t.at.toTimeString().slice(0, 5)}`;
+      sync.audio = new Audio(URL.createObjectURL(t.blob)); sync.kind = 'audio'; sync.name = `내 연주 ${t.at.toTimeString().slice(0, 5)}`;
       sync.offset = -t.startSec1 / t.scale;
       sync.recBpm = scoreBpm0() * t.scale;
       sync.mute = b.dataset.take === 'solo';
@@ -4356,12 +4468,14 @@ async function openLicenses() {
   $('#licSrc').innerHTML = /^https:\/\/\S+$/.test(src) && !src.includes('<')
     ? `<a href="${escHtml(src)}" target="_blank" rel="noopener">${escHtml(src.replace(/^https:\/\//, ''))}</a>`
     : '<span class="muted">공개 주소를 준비하고 있어요</span>';
-  if (!licData) licData = await fetch('licenses/components.json').then((r) => r.json()).catch(() => []);
+  if (!licData?.length) licData = await fetch('licenses/components.json').then((r) => (r.ok ? r.json() : [])).then((j) => (Array.isArray(j) ? j : [])).catch(() => []);
+  if (!licData.length) { $('#licList').innerHTML = '<li class="muted">목록을 불러오지 못했어요. 창을 닫았다가 다시 열어 주세요.</li>'; return; }
+  const link = (u) => (/^https:\/\/[^\s<"]+$/.test(u || '') ? `<div class="small"><a href="${escHtml(u)}" target="_blank" rel="noopener">${escHtml(u.replace(/^https:\/\//, ''))}</a></div>` : '');
   $('#licList').innerHTML = licData.map((c) => `<li>
-    <div class="lic-h"><b>${escHtml(c.name)}</b> <span class="lic-tag">${c.file ? `<button type="button" class="linklike" data-lic="${escHtml(c.file)}">${escHtml(c.license)}</button>` : escHtml(c.license)}</span></div>
-    <div class="muted small">${escHtml(c.use)} · ${escHtml(c.copyright)}</div>
+    <div class="lic-h"><b>${escHtml(c.name || '')}</b> <span class="lic-tag">${c.file ? `<button type="button" class="linklike" data-lic="${escHtml(c.file)}">${escHtml(c.license || '')}</button>` : escHtml(c.license || '')}</span></div>
+    <div class="muted small">${escHtml(c.use || '')} · ${escHtml(c.copyright || '')}</div>
     ${c.note ? `<div class="small lic-note">${escHtml(c.note)}</div>` : ''}
-    <div class="small"><a href="${escHtml(c.url)}" target="_blank" rel="noopener">${escHtml(c.url.replace(/^https:\/\//, ''))}</a></div>
+    ${link(c.url)}
   </li>`).join('');
 }
 async function showLicenseText(file) {
@@ -4659,15 +4773,28 @@ async function amtYtTool() {
 }
 
 // 그 자리에서 녹음해서 채보
+// 창을 닫으면 녹음도 멈추고 마이크를 끔 (녹음한 것은 버림)
+function amtStopMic() {
+  if (typeof amt === 'undefined') return;
+  if (amt.mr && amt.mr.state === 'recording') { amt.discard = true; try { amt.mr.stop(); } catch (e) { /* */ } }
+  amt.stream?.getTracks().forEach((t) => t.stop());
+  amt.stream = null;
+}
 async function amtToggleRecord() {
   if (amt.mr && amt.mr.state === 'recording') { amt.mr.stop(); return; }
   try { amt.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); } catch (e) { return toast('마이크를 쓸 수 없어요. 브라우저에서 마이크 권한을 허용해 주세요.', 'error'); }
+  if ($('#amtDlg')?.hidden) { amtStopMic(); return; } // 권한을 묻는 사이 창을 닫음
   const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || '';
-  amt.mr = new MediaRecorder(amt.stream, mime ? { mimeType: mime } : undefined);
-  amt.chunks = [];
+  try { amt.mr = new MediaRecorder(amt.stream, mime ? { mimeType: mime } : undefined); } catch (e) { amtStopMic(); return toast(`이 기기에서는 녹음을 시작하지 못했어요: ${e.message}`, 'error'); }
+  amt.chunks = []; amt.discard = false;
+  const stream = amt.stream;
   amt.mr.ondataavailable = (e) => { if (e.data.size) amt.chunks.push(e.data); };
   amt.mr.onstop = () => {
-    amt.stream.getTracks().forEach((t) => t.stop());
+    stream.getTracks().forEach((t) => t.stop());
+    if (amt.stream === stream) amt.stream = null;
+    $('#amtRec').textContent = '🎤 지금 녹음하기';
+    $('#amtRec').classList.remove('active');
+    if (amt.discard) { amt.discard = false; amt.chunks = []; return; }
     const blob = new Blob(amt.chunks, { type: amt.mr.mimeType || 'audio/webm' });
     amtSetSource(blob, `녹음 ${new Date().toTimeString().slice(0, 5)}`);
     $('#amtRec').textContent = '🎤 지금 녹음하기';
@@ -5341,7 +5468,7 @@ async function loadPhotos() {
   const key = state.score?.photoKey;
   if (!key || state.orig) return;
   const blobs = await S.kvGet(key);
-  if (!Array.isArray(blobs) || !blobs.length || state.score?.photoKey !== key) return;
+  if (!Array.isArray(blobs) || !blobs.length || state.score?.photoKey !== key || state.orig) return;
   state.orig = { pages: blobs.map((b) => URL.createObjectURL(b)), zoom: 1 };
   $('#btnOrig').hidden = false;
   updatePhotoBtn();
@@ -5349,6 +5476,23 @@ async function loadPhotos() {
   if (LA.STANDALONE && state.score.view !== 'score' && !photo.on && !document.body.classList.contains('at-start')) setPhotoMode(true);
 }
 
+// 원본 사진 주소 정리 — 다른 열린 악보가 아직 쓰는 사진은 그대로 둠
+function revokeOrig(orig) {
+  if (!orig?.pages) return;
+  const used = new Set();
+  for (const t of tabs.list) for (const u of t.snap?.orig?.pages || []) used.add(u);
+  for (const u of orig.pages) if (u.startsWith('blob:') && !used.has(u)) URL.revokeObjectURL(u);
+}
+// 찍어서 바로 연주가 실패하면: 전에 보던 악보로 돌아가거나 시작 화면으로 (어느 탭에도 속하지 않은 어정쩡한 상태로 두지 않음)
+async function recoverAfterPhotoFail() {
+  revokeOrig(state.orig);
+  state.orig = null; $('#btnOrig').hidden = true;
+  const prev = tabs.list.slice().sort((a, b) => b.at - a.at)[0];
+  if (prev) { await switchTab(prev.key); return; }
+  state.docId = null; state.dirty = false; state.history = []; state.future = []; state.sel = null; state.range = null;
+  state.score = demoScore();
+  showStart();
+}
 // ───── 찍어서 바로 연주: 다시 그린 악보는 보여 주지 않고, 찍은 사진 위에서 바로 연주 ─────
 function startPhotoPlay(files) {
   if (photo.on) setPhotoMode(false);
@@ -5356,7 +5500,7 @@ function startPhotoPlay(files) {
   hideStart(true);
   // 지금 악보(와 그 원본 사진)는 '열린 악보'에 그대로 두기
   if (state.docId && curTab()) { stashCurrent(); tabs.cur = null; state.docId = null; state.orig = null; renderTabs(); }
-  for (const u of state.orig?.pages || []) if (u.startsWith('blob:')) URL.revokeObjectURL(u);
+  revokeOrig(state.orig);
   state.orig = { pages: files.map((f) => URL.createObjectURL(f)), zoom: 1 };
   photo.on = true;
   photo.pending = true;
@@ -5435,7 +5579,7 @@ async function finishPhotoPlay(ok, timing = '', secs = 0) {
     sizePhotoPages();
     updatePhotoBtn();
     savePhotos();
-    state.score.view = 'photo'; scheduleAutosave();
+    state.score.view = 'photo'; markDirty();
     toast('준비 완료! ▶를 누르면 사진 위에서 연주해요. 음표를 누르면 거기부터 연주해요.', 'ok');
     status('찍어서 바로 연주 — ▶ 연주 · 음표를 누르면 거기부터');
     return;
@@ -5446,6 +5590,7 @@ async function finishPhotoPlay(ok, timing = '', secs = 0) {
   $('#btnPhoto').classList.remove('active');
   $('#photoPages').innerHTML = '';
   if (ok) { toast('이 악보는 사진 위에서 연주할 수 없어서, 악보 화면으로 보여 드려요.', 'error'); setTimeout(() => render(), 30); }
+  else if (tabs.cur == null) await recoverAfterPhotoFail();
 }
 
 // 사진 연주 화면의 빠르기 (♩ 숫자로)
@@ -5854,14 +5999,14 @@ function bind() {
   $('#camPick').onchange = (e) => { addCamFiles([...e.target.files]); e.target.value = ''; };
   $('#camGo').onclick = camRecognize;
   $('#btnOrig').onclick = () => toggleOriginal();
-  $('#btnPhoto').onclick = () => { if (!photo.on && state.score) { state.score.view = 'photo'; scheduleAutosave(); } setPhotoMode(!photo.on); };
+  $('#btnPhoto').onclick = () => { if (!photo.on && state.score) { state.score.view = 'photo'; markDirty(); } setPhotoMode(!photo.on); };
   // 앱: 인식 메뉴·시작 화면의 인식 버튼을 누르는 순간 인식 엔진을 미리 준비 (사진 고르는 동안 준비가 끝나게)
   if (LA.STANDALONE) {
     document.addEventListener('pointerdown', (e) => {
       if (e.target.closest('.filebar .menu-btn.primary, #btnScan, #btnCam, #btnPlayCam, [data-start="scan"], [data-start="cam"], [data-start="play"], [data-start="open"]')) LA.warmOmr();
     }, true);
   }
-  $('#photoExit').onclick = () => { if (state.score) { state.score.view = 'score'; scheduleAutosave(); } setPhotoMode(false); toast('편집할 수 있는 악보로 옮겼어요. 틀린 음은 눌러서 고치고, 위쪽 [사진으로 연주]로 다시 사진 화면으로 갈 수 있어요.'); };
+  $('#photoExit').onclick = () => { if (state.score) { state.score.view = 'score'; markDirty(); } setPhotoMode(false); toast('편집할 수 있는 악보로 옮겼어요. 틀린 음은 눌러서 고치고, 위쪽 [사진으로 연주]로 다시 사진 화면으로 갈 수 있어요.'); };
   $('#photoPages').addEventListener('click', photoClick);
   $('#origClose').onclick = () => toggleOriginal(false);
   $('#suspNext').onclick = nextSuspect;

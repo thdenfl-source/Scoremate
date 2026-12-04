@@ -35,7 +35,10 @@ function nativeCall(method, args, transfer = []) {
 }
 
 // ───── 오선 악보 인식 준비: homr 파이썬 파일 + 모델 ─────
+// 네이티브 엔진이 한 번 실패하면 이 작업자에서는 다시 쓰지 않음 (앱 안 엔진으로)
+let nativeBroken = false;
 function initOmr(base, progress, useNative = false) {
+  if (nativeBroken) useNative = false;
   if (!omrReady) {
     omrReady = (async () => {
       progress('앱 안 파이썬 준비 중…');
@@ -192,12 +195,32 @@ async function runTromr(env, x, shape, cfg) {
 
 async function recognizeStaff(base, images, opts, progress) {
   const T = { start: Date.now(), prep: 0, seg: 0, py: 0, staff: 0 };
-  const env = await initOmr(base, progress, !!opts.native);
+  let env = await initOmr(base, progress, !!opts.native);
   T.prep = Date.now() - T.start;
   const { py } = env;
   const hw = py.pyimport('homr_web');
   const results = [];
   for (let i = 0; i < images.length; i++) {
+    try {
+      results.push(await readPage(env, hw, images, i, opts, progress, T));
+    } catch (e) {
+      if (!env.native) throw e;
+      // 네이티브 엔진이 멈추거나 실패 → 앱 안 엔진으로 바꿔서 이 쪽부터 다시
+      console.warn('네이티브 엔진 실패 → 앱 안 엔진으로 다시:', e?.message || e);
+      nativeBroken = true; omrReady = null;
+      progress('빠른 엔진이 응답하지 않아 다른 방법으로 다시 읽는 중…');
+      env = await initOmr(base, progress, false);
+      results.push(await readPage(env, hw, images, i, opts, progress, T));
+    }
+  }
+  hw.destroy();
+  const sec = (ms) => Math.round(ms / 100) / 10;
+  const engine = env.native ? `빠른 엔진(코어 ${env.threads}개)` : env.segGpu ? '앱 안 엔진(그래픽칩)' : '앱 안 엔진';
+  results.timing = `준비 ${sec(T.prep)}초 · 그림 분석 ${sec(T.seg)}초 · 보표 읽기 ${sec(T.staff)}초 · 구조 찾기 ${sec(T.py)}초 — ${engine}`;
+  return results;
+}
+async function readPage(env, hw, images, i, opts, progress, T) {
+  {
     const page = images.length > 1 ? ` (${i + 1}/${images.length}쪽)` : '';
     hw.reset();
     let done = null;
@@ -225,13 +248,8 @@ async function recognizeStaff(base, images, opts, progress) {
       }
     }
     if (!done) throw new Error('악보를 끝까지 읽지 못했어요.');
-    results.push({ ok: true, xml: done.xml, staffs: done.staffs });
+    return { ok: true, xml: done.xml, staffs: done.staffs };
   }
-  hw.destroy();
-  const sec = (ms) => Math.round(ms / 100) / 10;
-  const engine = env.native ? `빠른 엔진(코어 ${env.threads}개)` : env.segGpu ? '앱 안 엔진(그래픽칩)' : '앱 안 엔진';
-  results.timing = `준비 ${sec(T.prep)}초 · 그림 분석 ${sec(T.seg)}초 · 보표 읽기 ${sec(T.staff)}초 · 구조 찾기 ${sec(T.py)}초 — ${engine}`;
-  return results;
 }
 
 async function recognizeTab(base, images, opts, progress) {
@@ -288,14 +306,22 @@ self.onmessage = async (e) => {
     return;
   }
   const progress = (m) => self.postMessage({ id, progress: m });
-  try {
-    const results = kind === 'omr' ? await recognizeStaff(base, images, opts || {}, progress)
-      : kind === 'detect' ? await detectLayout(base, images, progress)
-        : await recognizeTab(base, images, opts, progress);
-    self.postMessage({ id, done: true, results, timing: results.timing });
-  } catch (err) {
-    console.error(err);
-    const msg = String(err?.message || err).trim().split('\n').filter(Boolean).pop() || '인식하지 못했어요.';
-    self.postMessage({ id, done: true, error: msg });
-  }
+  // 인식 엔진(파이썬 쪽 상태)은 하나뿐이라, 작업은 한 번에 하나씩 차례로 (두 작업이 섞이지 않게)
+  if (busy) progress('앞의 인식 작업이 끝나기를 기다리는 중…');
+  const run = async () => {
+    busy = true;
+    try {
+      const results = kind === 'omr' ? await recognizeStaff(base, images, opts || {}, progress)
+        : kind === 'detect' ? await detectLayout(base, images, progress)
+          : await recognizeTab(base, images, opts, progress);
+      self.postMessage({ id, done: true, results, timing: results.timing });
+    } catch (err) {
+      console.error(err);
+      const msg = String(err?.message || err).trim().split('\n').filter(Boolean).pop() || '인식하지 못했어요.';
+      self.postMessage({ id, done: true, error: msg });
+    } finally { busy = false; }
+  };
+  queue = queue.then(run, run);
 };
+let queue = Promise.resolve();
+let busy = false;

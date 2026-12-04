@@ -7,8 +7,7 @@
     "cleartext": true
   },
   "android": {
-    "allowMixedContent": true,
-    "webContentsDebuggingEnabled": true
+    "allowMixedContent": true
   },
   "ios": {
     "contentInset": "never",

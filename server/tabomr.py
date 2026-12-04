@@ -214,8 +214,9 @@ def prepare_color(bgr: np.ndarray) -> np.ndarray:
     return gray
 
 
-def load_pages(data: bytes, suffix: str, dpi: int = 300) -> list[np.ndarray]:
-    """페이지(또는 PDF 안의 캡처 이미지)들을 흰 바탕 회색조 이미지 목록으로"""
+def load_pages(data: bytes, suffix: str, dpi: int = 300, max_pages: int | None = None) -> list[np.ndarray]:
+    """페이지(또는 PDF 안의 캡처 이미지)들을 흰 바탕 회색조 이미지 목록으로
+    (max_pages: 앞쪽 몇 장만 필요할 때 — 나머지 쪽은 그리지 않음)"""
     pages = []
     if suffix == ".pdf":
         try:
@@ -225,6 +226,8 @@ def load_pages(data: bytes, suffix: str, dpi: int = 300) -> list[np.ndarray]:
 
         doc = fitz.open(stream=data, filetype="pdf")
         for page in doc:
+            if max_pages and len(pages) >= max_pages:
+                break
             # 화면 캡처를 붙여 만든 PDF: 안에 든 그림을 원래 해상도로 하나씩 꺼냄 (위→아래 순서)
             placed = []
             area = page.rect.width * page.rect.height
@@ -262,7 +265,7 @@ def load_pages(data: bytes, suffix: str, dpi: int = 300) -> list[np.ndarray]:
 
             img = cv2.cvtColor(np.array(Image.open(io.BytesIO(data)).convert("RGB")), cv2.COLOR_RGB2BGR)
         pages.append(prepare_color(img))
-    return pages
+    return pages[:max_pages] if max_pages else pages
 
 
 def binarize(gray: np.ndarray) -> np.ndarray:
@@ -1111,12 +1114,14 @@ def staff_spacing(gray: np.ndarray) -> float | None:
 
 def detect_layout(data: bytes, suffix: str, max_pages: int = 2) -> dict:
     """악보 종류 빠르게 훑어보기: 5줄(오선) / 6줄(기타 타브) / 4줄(베이스·우쿨렐레 타브) 보표 개수"""
-    pages = load_pages(data, suffix, dpi=150)[:max_pages]
+    pages = load_pages(data, suffix, dpi=150, max_pages=max_pages)
     counts = {4: 0, 5: 0, 6: 0}
     for gray in pages:
         if gray.shape[1] < 2400:
             f = 2400 / gray.shape[1]
-            gray = cv2.resize(gray, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
+            f = min(f, (40e6 / (gray.shape[0] * gray.shape[1])) ** 0.5)  # 아주 긴 그림은 4천만 화소까지만
+            if f > 1:
+                gray = cv2.resize(gray, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
         b = binarize(gray)
         gray, b = deskew(gray, b)
         horiz, lines = find_lines(b)

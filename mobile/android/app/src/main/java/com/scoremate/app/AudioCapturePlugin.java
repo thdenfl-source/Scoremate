@@ -30,7 +30,10 @@ import java.io.File;
  * cancel(): 멈추고 버림
  * 'level' 알림: {rms, sec} — 소리가 들어오는지 화면에 보여 주기
  */
-@CapacitorPlugin(name = "AudioCapture", permissions = { @Permission(alias = "mic", strings = { Manifest.permission.RECORD_AUDIO }) })
+@CapacitorPlugin(name = "AudioCapture", permissions = {
+    @Permission(alias = "mic", strings = { Manifest.permission.RECORD_AUDIO }),
+    @Permission(alias = "notify", strings = { Manifest.permission.POST_NOTIFICATIONS })
+})
 public class AudioCapturePlugin extends Plugin {
     private static AudioCapturePlugin instance;
     private PluginCall pendingStart;
@@ -50,12 +53,24 @@ public class AudioCapturePlugin extends Plugin {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) { call.reject("안드로이드 10 이상에서 돼요.", "unsupported"); return; }
         if (CaptureService.running != null) { call.reject("이미 소리를 받고 있어요.", "busy"); return; }
         if (getPermissionState("mic") != PermissionState.GRANTED) { requestPermissionForAlias("mic", call, "micCb"); return; }
+        askNotify(call);
+    }
+
+    /** 안드로이드 13 이상: 받는 중 알림을 보이게 알림 권한도 한 번 물어봄 (거절해도 받기는 그대로 시작) */
+    private void askNotify(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notify") == PermissionState.PROMPT) {
+            requestPermissionForAlias("notify", call, "notifyCb");
+            return;
+        }
         askProjection(call);
     }
 
     @PermissionCallback
+    private void notifyCb(PluginCall call) { askProjection(call); }
+
+    @PermissionCallback
     private void micCb(PluginCall call) {
-        if (getPermissionState("mic") == PermissionState.GRANTED) askProjection(call);
+        if (getPermissionState("mic") == PermissionState.GRANTED) askNotify(call);
         else call.reject("소리 받기 권한(마이크)이 없어요. 설정 → 앱 → 스코어메이트 → 권한에서 마이크를 허용해 주세요.", "denied");
     }
 
@@ -96,6 +111,14 @@ public class AudioCapturePlugin extends Plugin {
             if (on) a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             else a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         });
+    }
+
+    /** 시스템이 화면 녹화를 끝내 받기가 멈췄을 때 */
+    static void stoppedBySystem() {
+        AudioCapturePlugin p = instance;
+        if (p == null) return;
+        p.keepScreenOn(false);
+        p.notifyListeners("stopped", new JSObject());
     }
 
     static void level(float rms, double sec) {

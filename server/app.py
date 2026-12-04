@@ -27,6 +27,7 @@ from pathlib import Path
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -52,13 +53,78 @@ _active_jobs = 0
 # 다른 기기와 주고받는 건 '휴대폰에서 받기'(QR) 하나뿐 — 받기 창을 연 동안에만 따로 작은 창구를 엶 (아래)
 # 도커처럼 이 컴퓨터 밖에서 여는 게 정상인 경우에만 ALLOW_REMOTE=1
 ALLOW_REMOTE = os.environ.get("ALLOW_REMOTE") == "1"
+# 밖에서 열 때(ALLOW_REMOTE=1)는 비밀번호 필수 (브라우저가 묻는 창에 이 비밀번호, 아이디는 아무거나)
+REMOTE_PASSWORD = os.environ.get("SCOREMATE_PASSWORD", "")
 
 
-def _is_local(request) -> bool:
-    if ALLOW_REMOTE:
-        return True
+def _is_loopback(request) -> bool:
     host = request.client.host if request.client else ""
     return host in ("127.0.0.1", "::1", "localhost") or host.startswith("::ffff:127.")
+
+
+def _split_host(h: str) -> tuple[str, str]:
+    """'localhost:8765' → ('localhost', '8765'), '[::1]:8765' → ('[::1]', '8765')"""
+    h = (h or "").strip().lower()
+    if h.startswith("["):
+        end = h.find("]")
+        return h[: end + 1], h[end + 2:] if end >= 0 else ""
+    name, _, port = h.partition(":")
+    return name, port
+
+
+_LOCAL_NAMES = {"localhost", "127.0.0.1", "[::1]"}
+# 다른 웹사이트가 몰래 보내는 요청(CSRF)으로 실행되면 위험한 것 — 출처(Origin)가 꼭 있어야 함
+_STRICT_ORIGIN = {"/api/update", "/api/yt-tool", "/api/inbox/open"}
+
+
+def _remote_auth_ok(request) -> bool:
+    import base64
+    import secrets
+
+    auth = request.headers.get("authorization", "")
+    if not REMOTE_PASSWORD or not auth.lower().startswith("basic "):
+        return False
+    try:
+        _, _, pw = base64.b64decode(auth[6:].strip()).decode("utf-8").partition(":")
+    except Exception:  # noqa: BLE001
+        return False
+    return secrets.compare_digest(pw.encode(), REMOTE_PASSWORD.encode())
+
+
+def _guard(request):
+    """막아야 할 요청이면 (상태 코드, 안내 문구), 괜찮으면 None"""
+    loop = _is_loopback(request)
+    host = request.headers.get("host", "")
+    if loop:
+        # DNS 리바인딩 막기: 이 컴퓨터에서 온 요청은 주소창 주소도 localhost여야 함
+        if _split_host(host)[0] not in _LOCAL_NAMES:
+            return 400, "스코어메이트는 http://localhost 주소로 열어 주세요."
+    elif not ALLOW_REMOTE:
+        return 403, "스코어메이트는 이 컴퓨터에서만 쓸 수 있어요."
+    elif not REMOTE_PASSWORD:
+        return 403, "밖에서 열려면 SCOREMATE_PASSWORD 환경변수로 비밀번호를 정해 주세요 (docker run -e SCOREMATE_PASSWORD=...)."
+    elif not _remote_auth_ok(request):
+        return 401, "비밀번호가 필요해요."
+    # 상태를 바꾸는 요청은 스코어메이트 화면에서 보낸 것만 (다른 사이트가 몰래 보낸 요청 차단)
+    path = request.url.path
+    if path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("origin", "")
+        if not origin:
+            if path in _STRICT_ORIGIN:
+                return 403, "스코어메이트 화면에서만 할 수 있어요."
+        else:
+            from urllib.parse import urlsplit
+
+            o = urlsplit(origin)
+            o_name, o_port = _split_host(o.netloc)
+            h_name, h_port = _split_host(host)
+            if loop:
+                ok = o.scheme == "http" and o_name in _LOCAL_NAMES and (o_port or "80") == (h_port or "80")
+            else:
+                ok = o.netloc.lower() == host.lower()
+            if not ok:
+                return 403, "다른 사이트에서 보낸 요청은 받지 않아요."
+    return None
 
 
 # 휴대폰·아이패드 스코어메이트 앱이 '컴퓨터로 보내기'를 할 때의 출처 (안드로이드·iOS 앱 화면)
@@ -91,12 +157,15 @@ _DENIED_HTML = f"""<!doctype html><html lang="ko"><head><meta charset="utf-8"><m
 async def _touch(request, call_next):
     global _last_seen
     # 스코어메이트 화면·기능은 이 컴퓨터에서만 (같은 Wi‑Fi의 다른 기기는 못 들어옴)
-    if not _is_local(request):
+    bad = _guard(request)
+    if bad:
         from fastapi.responses import HTMLResponse
 
-        if request.url.path.startswith("/api/"):
-            return JSONResponse({"detail": "스코어메이트는 이 컴퓨터에서만 쓸 수 있어요."}, status_code=403)
-        return HTMLResponse(_DENIED_HTML, status_code=403)
+        code, msg = bad
+        hdr = {"WWW-Authenticate": 'Basic realm="ScoreMate", charset="UTF-8"'} if code == 401 else None
+        if code == 403 and not ALLOW_REMOTE and not _is_loopback(request) and not request.url.path.startswith("/api/"):
+            return HTMLResponse(_DENIED_HTML, status_code=403)
+        return JSONResponse({"detail": msg}, status_code=code, headers=hdr)
     _last_seen = time.time()
     response = await call_next(request)
     # 업데이트 후 브라우저가 예전 화면 파일을 쓰지 않도록 항상 최신 여부 확인 (사운드폰트는 예외)
@@ -242,6 +311,9 @@ def server_host() -> str:
 #  · 휴대폰이 15분 동안 아무것도 보내지 않으면 저절로 닫힘
 #  · 받은 파일은 '다운로드/ScoreMate' 폴더에 저장 (SCOREMATE_INBOX 환경변수로 바꿀 수 있음)
 INBOX_IDLE_SEC = int(os.environ.get("INBOX_IDLE_SEC", "900"))
+INBOX_MAX_TOTAL = 1024 * 1024 * 1024  # 한 번에 받는 양 최대 1GB
+INBOX_MAX_FILES = 50
+INBOX_DISK_MARGIN = 500 * 1024 * 1024  # 받은 뒤에도 디스크에 500MB는 남게
 _rx = {"server": None, "token": "", "port": 0, "last": 0.0, "files": []}
 _rx_lock = threading.Lock()
 
@@ -412,9 +484,31 @@ async def _rx_guard(request, call_next):
             return _cors(request, JSONResponse({"detail": "QR 코드가 바뀌었어요. 컴퓨터 화면의 새 QR 코드를 다시 찍어 주세요."}, status_code=403))
         return HTMLResponse(_DENIED_HTML, status_code=403)
     _rx["last"] = time.time()
+    if request.url.path == "/up":
+        # 받기 전에 크기·남은 공간부터 확인 (한 번에 최대 1GB, 디스크는 넉넉히 남기기)
+        try:
+            size = int(request.headers.get("content-length") or -1)
+        except ValueError:
+            size = -1
+        msg = None
+        if size < 0:
+            code, msg = 411, "파일 크기를 알 수 없어 받지 않았어요."
+        elif size > INBOX_MAX_TOTAL:
+            code, msg = 413, f"한 번에 보내는 파일이 너무 커요 (최대 {INBOX_MAX_TOTAL // 1048576}MB)."
+        elif _disk_free(inbox_dir()) < size + INBOX_DISK_MARGIN:
+            code, msg = 507, "컴퓨터 저장 공간이 부족해요."
+        if msg:
+            return _cors(request, JSONResponse({"detail": msg}, status_code=code))
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     return _cors(request, response)
+
+
+def _disk_free(d: Path) -> int:
+    try:
+        return shutil.disk_usage(d).free
+    except OSError:
+        return 1 << 62
 
 
 @rx_app.get("/")
@@ -433,10 +527,14 @@ def rx_ping():
 async def rx_up(files: list[UploadFile] = File(...)):
     saved = []
     d = inbox_dir()
-    for uf in files[:50]:
+    if len(files) > INBOX_MAX_FILES:
+        raise HTTPException(413, f"한 번에 {INBOX_MAX_FILES}개까지 보낼 수 있어요.")
+    for uf in files:
         data = await uf.read(MAX_UPLOAD + 1)
         if len(data) > MAX_UPLOAD:
             raise HTTPException(413, f"{uf.filename}: 파일이 너무 커요 (최대 {MAX_UPLOAD // 1048576}MB).")
+        if _disk_free(d) < len(data) + INBOX_DISK_MARGIN:
+            raise HTTPException(507, "컴퓨터 저장 공간이 부족해요.")
         p = _unique_path(d, _safe_inbox_name(uf.filename or "file"))
         p.write_bytes(data)
         item = {"id": uuid.uuid4().hex, "name": p.name, "size": len(data), "at": time.time(), "path": str(p)}
@@ -538,6 +636,7 @@ def status():
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+MAX_UPDATE = 400 * 1024 * 1024  # 업데이트 zip 최대 400MB
 
 
 def app_version() -> str:
@@ -553,7 +652,9 @@ async def update_app(request: Request, file: UploadFile = File(...)):
     host = request.client.host if request.client else ""
     if host not in ("127.0.0.1", "::1", "localhost"):
         raise HTTPException(403, "업데이트는 스코어메이트가 설치된 컴퓨터에서만 할 수 있어요.")
-    data = await file.read()
+    data = await file.read(MAX_UPDATE + 1)
+    if len(data) > MAX_UPDATE:
+        raise HTTPException(413, f"업데이트 파일이 너무 커요 (최대 {MAX_UPDATE // 1048576}MB).")
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -565,15 +666,27 @@ async def update_app(request: Request, file: UploadFile = File(...)):
         raise HTTPException(400, "스코어메이트 프로그램 파일이 아닙니다.")
     base = roots[0]
     newver = z.read(base + "VERSION").decode("utf-8", "replace").strip() if (base + "VERSION") in names else "?"
-    count = 0
-    for n in names:
+    # 먼저 전부 확인 — 프로그램 폴더 밖을 가리키는 이름(../, C:/, /…)·바로가기(링크)가 하나라도 있으면 거절
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    root = ROOT_DIR.resolve()
+    todo = []
+    for info in z.infolist():
+        n = info.filename
         if not n.startswith(base) or n.endswith("/"):
             continue
         rel = n[len(base):]
         parts = Path(rel).parts
-        if not rel or ".." in parts or parts[0] in (".venv",) or "__pycache__" in parts or rel.startswith("/"):
+        if not rel or "__pycache__" in parts or parts[0] in (".venv",):
             continue
-        dest = ROOT_DIR / rel
+        bad = (".." in PurePosixPath(rel.replace("\\", "/")).parts or rel.startswith(("/", "\\"))
+               or PureWindowsPath(rel).drive or PureWindowsPath(rel).root or (info.external_attr >> 16) & 0o170000 == 0o120000)
+        dest = (ROOT_DIR / rel).resolve()
+        if bad or not dest.is_relative_to(root) or dest == root:
+            raise HTTPException(400, f"zip 안에 이상한 파일 이름이 있어 업데이트하지 않았어요: {n[:80]}")
+        todo.append((n, dest))
+    count = 0
+    for n, dest in todo:
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_name(dest.name + ".new")
         tmp.write_bytes(z.read(n))
@@ -635,6 +748,12 @@ def _run_yt_job(job_id: str, url: str) -> None:
         }
         job["progress"] = "영상 정보를 확인하는 중…"
         with YoutubeDL(opts) as y:
+            # 먼저 겉만 훑어서 재생목록·채널 주소는 거절 (영상 수백 개를 다 확인하지 않게)
+            pre, hops = y.extract_info(url, download=False, process=False), 0
+            while pre.get("_type") in ("url", "url_transparent") and pre.get("url") and hops < 4:
+                pre, hops = y.extract_info(pre["url"], download=False, process=False, ie_key=pre.get("ie_key")), hops + 1
+            if (pre.get("_type") or "video") != "video":
+                raise ValueError("재생목록·채널이 아닌 영상 하나의 주소를 넣어 주세요.")
             info = y.extract_info(url, download=False)
             if info.get("_type") == "playlist":
                 raise ValueError("재생목록이 아닌 영상 하나의 주소를 넣어 주세요.")
@@ -913,6 +1032,9 @@ def _run_job(job_id: str, exe: str, tmp: str, src, display_stem: str):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+OMR_MAX_PIXELS = 40_000_000  # 확대한 그림 최대 4천만 화소
+
+
 def _upscale_for_omr(data: bytes, tmp: Path, name: str = "input.png") -> Path | None:
     """오선 줄 간격이 약 20픽셀이 되도록 확대한 PNG 경로 (확대가 필요 없으면 None)"""
     import cv2
@@ -930,6 +1052,7 @@ def _upscale_for_omr(data: bytes, tmp: Path, name: str = "input.png") -> Path | 
     else:
         f = 2400.0 / gray.shape[1]
     f = max(1.0, min(4.0, f))
+    f = min(f, (OMR_MAX_PIXELS / (gray.shape[0] * gray.shape[1])) ** 0.5)  # 너무 큰 그림이 되지 않게
     if f < 1.15 and gray is not None and float(np.median(gray)) > 110:
         return None
     big = cv2.resize(gray, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
@@ -990,12 +1113,41 @@ async def pdf_pages(file: UploadFile = File(...)):
         doc = fitz.open("pdf", data)
     except Exception:  # noqa: BLE001
         raise HTTPException(400, "PDF를 열지 못했습니다.")
-    pages = []
-    for i in range(min(doc.page_count, 40)):
-        pix = doc[i].get_pixmap(dpi=110)
-        pages.append("data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode())
-    doc.close()
-    return {"pages": pages}
+
+    def render():
+        pages = []
+        for i in range(min(doc.page_count, 40)):
+            pix = doc[i].get_pixmap(dpi=110)
+            pages.append("data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode())
+        doc.close()
+        return pages
+
+    return {"pages": await run_in_threadpool(render)}
+
+
+def _prepare_omr_inputs(tmp: str, data: bytes, suffix: str, extra: list[tuple[bytes, str]]):
+    src = Path(tmp) / f"input{suffix}"
+    src.write_bytes(data)
+    # 작은 사진·이미지는 확대해서 넘김 (Audiveris는 오선 줄 간격이 충분히 커야 읽음)
+    if suffix != ".pdf":
+        try:
+            src = _upscale_for_omr(data, Path(tmp)) or src
+        except Exception as e:  # noqa: BLE001
+            print(f"[확대 실패, 원본으로 진행] {e!r}", flush=True)
+    if not extra:
+        return src
+    # 사진 여러 장: 장마다 따로 저장(확대)해서 차례로 인식
+    srcs = [src]
+    for i, (d, suf) in enumerate(extra, start=2):
+        p = Path(tmp) / f"photo{i:02d}{suf}"
+        p.write_bytes(d)
+        if suf != ".pdf":
+            try:
+                p = _upscale_for_omr(d, Path(tmp), f"photo{i:02d}.png") or p
+            except Exception as e:  # noqa: BLE001
+                print(f"[확대 실패, 원본으로 진행] {e!r}", flush=True)
+        srcs.append(p)
+    return srcs
 
 
 @app.post("/api/omr")
@@ -1015,7 +1167,7 @@ async def omr_start(file: UploadFile = File(...), force: str = Form(""), more: l
         try:
             import tabomr
 
-            lay = tabomr.detect_layout(data, suffix)
+            lay = await run_in_threadpool(tabomr.detect_layout, data, suffix, 2)  # 무거운 그림 처리는 따로 (서버가 멈추지 않게)
             tabs = lay["tab6"] + lay["tab4"]
             if tabs >= 1 and tabs >= 0.5 * lay["staff5"]:
                 return JSONResponse({"looks_like_tab": True, "layout": lay})
@@ -1025,27 +1177,7 @@ async def omr_start(file: UploadFile = File(...), force: str = Form(""), more: l
     for jid in [j for j, v in JOBS.items() if v.get("finished") and time.time() - v["finished"] > 1800]:
         JOBS.pop(jid, None)
     tmp = tempfile.mkdtemp(prefix="scoremate_")
-    src = Path(tmp) / f"input{suffix}"
-    src.write_bytes(data)
-    # 작은 사진·이미지는 확대해서 넘김 (Audiveris는 오선 줄 간격이 충분히 커야 읽음)
-    if suffix != ".pdf":
-        try:
-            src = _upscale_for_omr(data, Path(tmp)) or src
-        except Exception as e:  # noqa: BLE001
-            print(f"[확대 실패, 원본으로 진행] {e!r}", flush=True)
-    if extra:
-        # 사진 여러 장: 장마다 따로 저장(확대)해서 차례로 인식
-        srcs = [src]
-        for i, (d, suf) in enumerate(extra, start=2):
-            p = Path(tmp) / f"photo{i:02d}{suf}"
-            p.write_bytes(d)
-            if suf != ".pdf":
-                try:
-                    p = _upscale_for_omr(d, Path(tmp), f"photo{i:02d}.png") or p
-                except Exception as e:  # noqa: BLE001
-                    print(f"[확대 실패, 원본으로 진행] {e!r}", flush=True)
-            srcs.append(p)
-        src = srcs
+    src = await run_in_threadpool(_prepare_omr_inputs, tmp, data, suffix, extra)
     job_id = uuid.uuid4().hex
     JOBS[job_id] = {"state": "queued", "created": time.time()}
     threading.Thread(target=_run_job, args=(job_id, exe, tmp, src, Path(file.filename or "score").stem), daemon=True).start()
@@ -1118,7 +1250,7 @@ async def tab_start(file: UploadFile = File(...), instrument: str = Form("guitar
     if len(data) + sum(len(d) for d, _ in extra) > MAX_UPLOAD:
         raise HTTPException(413, "파일이 너무 큽니다 (최대 80MB).")
     if extra:
-        data = _images_to_pdf([(data, suffix)] + extra)
+        data = await run_in_threadpool(_images_to_pdf, [(data, suffix)] + extra)
         suffix = ".pdf"
     tun = [int(x) for x in tuning.split(",") if x.strip().lstrip("-").isdigit()] or None
     opts = {"instrument": instrument, "tuning": tun, "capo": max(0, min(12, capo)),
