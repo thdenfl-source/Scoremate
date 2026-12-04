@@ -9,6 +9,7 @@ import { Tuner, noteInfo } from './tuner.js';
 import * as C from './chords.js';
 import * as TR from './transcribe.js';
 import * as HM from './harmony.js';
+import { detectClickLatency } from './latency.js';
 import { icon as ICO, noteGlyph, applyIcons } from './icons.js';
 
 const { OpenSheetMusicDisplay, PointF2D } = window.opensheetmusicdisplay;
@@ -3587,7 +3588,7 @@ function syncDisconnect() {
   if (sync.audio) { URL.revokeObjectURL(sync.audio.src); sync.audio = null; }
   if (sync.yt) { try { sync.yt.destroy(); } catch (e) { /* */ } sync.yt = null; }
   $('#syncVideo').hidden = true;
-  sync.kind = null; sync.name = '';
+  sync.kind = null; sync.name = ''; sync.take = null;
   updateSyncUI();
 }
 
@@ -4361,8 +4362,69 @@ function setAccomp(v) {
 }
 
 // ───── 내 연주 녹음 · 비교 ─────
-const rec = { mr: null, chunks: [], takes: [], startSec1: 0, scale: 1, stream: null };
-function openRecorder() { renderTakes(); showModal('#recDlg'); }
+const rec = { mr: null, chunks: [], takes: [], startSec1: 0, scale: 1, stream: null, startPerf: 0, delay: 0 };
+// 녹음 지연 보정(초): 기기마다 소리가 나오고 마이크로 들어오기까지 걸리는 시간 (블루투스 이어폰은 0.2초 넘기도)
+function recLatency() { try { const v = Number(localStorage.getItem('sm.recLatency')); return Number.isFinite(v) ? Math.max(-0.2, Math.min(0.8, v)) : 0; } catch (e) { return 0; } }
+function setRecLatency(v) {
+  v = Math.max(-0.2, Math.min(0.8, Math.round(v * 1000) / 1000));
+  try { localStorage.setItem('sm.recLatency', String(v)); } catch (e) { /* */ }
+  const box = $('#recLat'); if (box && document.activeElement !== box) box.value = Math.round(v * 1000);
+  return v;
+}
+function openRecorder() { renderTakes(); $('#recLat').value = Math.round(recLatency() * 1000); $('#recLatInfo').textContent = ''; showModal('#recDlg'); }
+// 오디오 시계(AudioContext) 시각 → performance.now() 시각 (스피커에서 실제로 소리가 나는 때)
+function ctxToPerf(ctx, t) {
+  const ts = ctx.getOutputTimestamp?.();
+  if (ts && ts.performanceTime > 0 && ts.contextTime > 0) return ts.performanceTime + (t - ts.contextTime) * 1000;
+  return performance.now() + (t - ctx.currentTime + (ctx.outputLatency || ctx.baseLatency || 0)) * 1000;
+}
+// 자동으로 재기: 스피커로 딸깍 8번 → 마이크 녹음에서 찾아 늦어진 시간을 잼
+async function measureRecLatency() {
+  if (player.playing) pausePlay();
+  const btn = $('#recLatAuto'); const info = $('#recLatInfo');
+  if (btn.disabled) return;
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); } catch (e) { return toast('마이크를 쓸 수 없어요. 마이크 권한을 허용해 주세요.', 'error'); }
+  btn.disabled = true; info.textContent = '딸깍 소리 8번을 들려 드릴게요. 조용히 기다려 주세요…';
+  const stopAll = () => stream.getTracks().forEach((t) => t.stop());
+  try {
+    const ctx = player.ensureCtx();
+    if (ctx.state !== 'running') await ctx.resume();
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || '';
+    const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    const chunks = [];
+    mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    let startPerf = 0;
+    const started = new Promise((res) => { mr.onstart = () => { startPerf = performance.now(); res(); }; });
+    const stopped = new Promise((res) => { mr.onstop = res; });
+    mr.start();
+    await Promise.race([started, new Promise((r) => setTimeout(r, 1500))]);
+    if (!startPerf) startPerf = performance.now();
+    await new Promise((r) => setTimeout(r, 400));
+    const N = 8; const gap = 0.6; const c0 = ctx.currentTime + 0.3;
+    const expectedPerf = [];
+    for (let i = 0; i < N; i++) { player.click(c0 + i * gap, i % 4 === 0, 2); expectedPerf.push(ctxToPerf(ctx, c0 + i * gap)); }
+    await new Promise((r) => setTimeout(r, (0.3 + N * gap + 0.9) * 1000));
+    mr.stop();
+    await stopped;
+    const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const ch = buf.getChannelData(0);
+    const r = detectClickLatency(ch, buf.sampleRate, expectedPerf.map((p) => (p - startPerf) / 1000));
+    if (!r.ok) {
+      info.textContent = r.reason === 'silent' || r.reason === 'few'
+        ? '딸깍 소리가 잘 녹음되지 않았어요. 이어폰을 빼고, 소리를 키운 뒤 조용한 곳에서 다시 해 주세요. (블루투스 이어폰은 함께 들으면서 ±로 맞춰 주세요)'
+        : '주변 소리 때문에 정확히 재지 못했어요. 조용한 곳에서 다시 해 주세요.';
+      haptic('error');
+      return;
+    }
+    const v = setRecLatency(r.latency);
+    info.textContent = `이 기기의 녹음 지연은 약 ${Math.round(v * 1000)}ms예요. 다음 녹음부터 자동으로 맞춰요.`;
+    haptic('success');
+  } catch (e) {
+    info.textContent = `재지 못했어요: ${e.message}`;
+  } finally { stopAll(); btn.disabled = false; }
+}
 async function startRecording() {
   try {
     rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
@@ -4370,10 +4432,12 @@ async function startRecording() {
   const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || '';
   try { rec.mr = new MediaRecorder(rec.stream, mime ? { mimeType: mime } : undefined); } catch (e) { rec.stream.getTracks().forEach((t) => t.stop()); rec.stream = null; return toast(`이 기기에서는 녹음을 시작하지 못했어요: ${e.message}`, 'error'); }
   rec.chunks = [];
+  rec.startPerf = 0; rec.delay = 0;
+  rec.mr.onstart = () => { rec.startPerf = performance.now(); };
   rec.mr.ondataavailable = (e) => { if (e.data.size) rec.chunks.push(e.data); };
   rec.mr.onstop = () => {
     const blob = new Blob(rec.chunks, { type: rec.mr.mimeType || 'audio/webm' });
-    rec.takes.unshift({ blob, at: new Date(), startSec1: rec.startSec1, scale: rec.scale, ext: /mp4/.test(blob.type) ? 'm4a' : 'webm' });
+    rec.takes.unshift({ blob, at: new Date(), startSec1: rec.startSec1, scale: rec.scale, delay: rec.delay, ext: /mp4/.test(blob.type) ? 'm4a' : 'webm' });
     rec.takes = rec.takes.slice(0, 6);
     rec.stream.getTracks().forEach((t) => t.stop());
     renderTakes();
@@ -4390,11 +4454,17 @@ async function startRecording() {
   rec.scale = state.tempoScale;
   rec.startSec1 = tl.tickToSec(from) * state.tempoScale; // 빠르기 100% 기준 초
   closeModal();
+  const callPerf = performance.now();
   rec.mr.start();
   rec.on = true;
   $('#recBadge').hidden = false;
   if (!player.playing) await togglePlay();
   if (muteScore) { sync.mute = prevMute; if (!prevKind) sync.kind = null; }
+  // 녹음이 시작된 뒤 악보의 시작 음이 실제로 스피커에서 나기까지 걸린 시간 (악기 소리 불러오기·카운트인 포함)
+  if (player.playing && player.ctx && player.timeline) {
+    const firstAt = ctxToPerf(player.ctx, player.t0 + player.timeline.tickToSec(from));
+    rec.delay = Math.max(0, (firstAt - (rec.startPerf || callPerf)) / 1000);
+  }
 }
 function stopRecording() {
   if (!rec.mr || rec.mr.state === 'inactive') return;
@@ -4415,7 +4485,8 @@ function renderTakes() {
       // 녹음을 '음원'으로 연결해서 악보 커서와 맞춰 재생
       syncDisconnect();
       sync.audio = new Audio(URL.createObjectURL(t.blob)); sync.kind = 'audio'; sync.name = `내 연주 ${t.at.toTimeString().slice(0, 5)}`;
-      sync.offset = -t.startSec1 / t.scale;
+      sync.offset = -t.startSec1 / t.scale + (t.delay || 0) + recLatency();
+      sync.take = t; sync.takeLat = recLatency();
       sync.recBpm = scoreBpm0() * t.scale;
       sync.mute = b.dataset.take === 'solo';
       $('#syncMute').checked = sync.mute;
@@ -5971,8 +6042,17 @@ function bind() {
   $('#syncYt').onclick = () => syncUseYouTube($('#syncUrl').value);
   $('#syncPrev').onclick = syncPreview;
   $('#syncTap').onclick = syncTapNow;
-  $('#syncOffset').onchange = (e) => { sync.offset = Math.max(0, Number(e.target.value) || 0); };
-  $$('[data-off]').forEach((b) => { b.onclick = () => { sync.offset = Math.max(0, sync.offset + Number(b.dataset.off)); updateSyncUI(); }; });
+  // 내 연주 녹음을 듣는 중에 맞춘 값은 '녹음 지연 보정'으로 기억 (다음 녹음부터 자동)
+  const nudgeOffset = (next) => {
+    const prev = sync.offset;
+    sync.offset = sync.take ? next : Math.max(0, next);
+    if (sync.take) { const v = setRecLatency(recLatency() + (sync.offset - prev)); sync.takeLat = v; status(`녹음 지연 보정 ${Math.round(v * 1000)}ms로 기억했어요.`); }
+    updateSyncUI();
+  };
+  $('#syncOffset').onchange = (e) => nudgeOffset(Number(e.target.value) || 0);
+  $$('[data-off]').forEach((b) => { b.onclick = () => nudgeOffset(sync.offset + Number(b.dataset.off)); });
+  $('#recLat').onchange = (e) => { setRecLatency((Number(e.target.value) || 0) / 1000); };
+  $('#recLatAuto').onclick = () => measureRecLatency();
   $('#syncBpm').onchange = (e) => { sync.recBpm = Number(e.target.value) || 0; };
   $('#syncMute').onchange = (e) => { sync.mute = e.target.checked; restartIfPlaying(); };
   $('#syncOff').onclick = () => { syncDisconnect(); toast('음원 연결을 끊었어요.'); };

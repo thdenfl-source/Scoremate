@@ -580,8 +580,8 @@
     <div id="syncSetup" hidden>
       <h4 class="sub">① 첫 박 맞추기</h4>
       <div class="row"><button id="syncPrev" class="chip">▶ 음원 듣기</button><button id="syncTap" class="primary">지금이 1마디 첫 박!</button></div>
-      <div class="row"><label class="vol">첫 박 위치 <input id="syncOffset" type="number" step="0.05" min="0" style="width:90px"> 초</label>
-        <button class="mini" data-off="-0.1">−0.1</button><button class="mini" data-off="0.1">+0.1</button></div>
+      <div class="row"><label class="vol">첫 박 위치 <input id="syncOffset" type="number" step="0.01" style="width:90px"> 초</label>
+        <button class="mini" data-off="-0.1">−0.1</button><button class="mini" data-off="-0.02">−0.02</button><button class="mini" data-off="0.02">+0.02</button><button class="mini" data-off="0.1">+0.1</button></div>
       <h4 class="sub">② 빠르기 (원곡과 악보가 다를 때만)</h4>
       <div class="row"><label class="vol">원곡 빠르기 ♩= <input id="syncBpm" type="number" min="20" max="300" placeholder="같음" style="width:80px"></label></div>
       <label class="check"><input type="checkbox" id="syncMute"> 악보 소리는 끄고 음원만 듣기</label>
@@ -666,6 +666,9 @@
     <h2>내 연주 녹음 · 비교</h2>
     <p class="muted small">고른 음표(또는 처음)부터 악보를 재생하면서 마이크로 녹음해요. 끝나면 악보와 함께 들으며 박자·음을 비교할 수 있어요. 이어폰을 쓰면 악보 소리가 녹음에 섞이지 않아요.</p>
     <label class="check"><input type="checkbox" id="recMute"> 녹음할 때 악보 소리 끄기 (메트로놈·커서만)</label>
+    <div class="row rec-lat"><label class="vol">녹음 지연 보정 <input id="recLat" type="number" step="5" min="-200" max="800" style="width:80px"> ms</label><button type="button" id="recLatAuto" class="chip">자동으로 재기</button></div>
+    <p class="muted small">블루투스 이어폰처럼 소리가 늦게 나는 기기는 녹음이 악보보다 늦게 들려요. <b>자동으로 재기</b>는 이어폰을 빼고 조용한 곳에서 눌러 주세요. 함께 들으면서 🎧 음원의 ±로 맞춘 값도 여기에 기억돼요.</p>
+    <p class="small" id="recLatInfo" aria-live="polite"></p>
     <div class="row"><button id="recGo" class="primary" data-icon="record">녹음하며 연주</button><button id="recStop" class="chip">■ 멈추기</button></div>
     <h4 class="sub">녹음한 것</h4>
     <div id="recTakes" class="rec-takes"></div>

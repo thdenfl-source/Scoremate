@@ -49,22 +49,15 @@ if [ ! -x "$DEST/.venv/bin/python" ] || ! "$DEST/.venv/bin/python" -c 'import sy
 fi
 "$DEST/.venv/bin/python" -m pip install -q --upgrade pip
 "$DEST/.venv/bin/python" -m pip install -q -r "$DEST/requirements.txt"
+cp "$DEST/requirements.txt" "$DEST/.venv/.scoremate-req"
 
 # ── 4. 실행 스크립트 ──
 say "실행 스크립트 만들기"
 cat > "$DEST/scoremate-launch.sh" <<'LAUNCH'
 #!/usr/bin/env bash
-# 스코어메이트 켜기: 이미 켜져 있으면 브라우저만, 아니면 서버를 뒤에서 켬 (서버가 브라우저를 열어 줌)
+# 스코어메이트 켜기: 이미 켜져 있으면 브라우저만, 아니면 서버를 뒤에서 켬 (자세한 일은 server/launch.py)
 D="$HOME/.local/share/ScoreMate"
-URL="http://localhost:${PORT:-8765}"
-cd "$D" || exit 1
-if .venv/bin/python -c "import urllib.request,sys; urllib.request.urlopen('$URL/api/status', timeout=1)" 2>/dev/null; then
-  xdg-open "$URL" >/dev/null 2>&1 &
-  exit 0
-fi
-# 앱 안 업데이트로 새 구성요소가 생겼으면 설치 (이미 있으면 금방 끝남)
-.venv/bin/python -m pip install -q -r requirements.txt >> "$D/server.log" 2>&1 || true
-AUTO_EXIT=1 nohup "$D/.venv/bin/python" "$D/server/app.py" >> "$D/server.log" 2>&1 &
+exec "$D/.venv/bin/python" "$D/server/launch.py"
 LAUNCH
 chmod +x "$DEST/scoremate-launch.sh"
 
@@ -87,6 +80,17 @@ StartupNotify=false
 DESK
 chmod +x "$APPS/scoremate.desktop"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS" >/dev/null 2>&1 || true
+
+# ── 6. 악보 인식 엔진 (선택) ──
+if [ ! -x /opt/audiveris/bin/Audiveris ] && [ -t 0 ]; then
+  echo
+  read -r -p "PC에서 PDF·사진 악보 인식도 쓸까요? 인식 엔진(Audiveris, 60MB쯤)을 함께 설치해요 [y/N] " A || true
+  if [[ "$A" =~ ^([Yy]|[Yy]es|ㅛ|예|네)$ ]]; then
+    bash "$DEST/install_audiveris_linux.sh" || echo "  인식 엔진은 나중에 설치해도 돼요:  bash ~/.local/share/ScoreMate/install_audiveris_linux.sh"
+  else
+    echo "  나중에 설치하려면:  bash ~/.local/share/ScoreMate/install_audiveris_linux.sh"
+  fi
+fi
 
 printf '\n\033[1;32m✔ 설치 완료!\033[0m\n'
 echo "  · 앱 메뉴에서 '스코어메이트'를 찾아 누르세요. (오른쪽 클릭 → 독(Dock)에 고정도 돼요)"
