@@ -135,6 +135,18 @@ bash install_mac_app.sh
   - 🔒 받기 창을 연 동안에만, QR 코드를 찍은 기기만 보낼 수 있어요. 창을 닫거나 15분 동안 아무것도 오지 않으면 닫히고, 다음엔 새 QR 코드가 나와요.
   - 처음 받을 때 Mac에 "들어오는 네트워크 연결을 허용할까요?" 창이 뜨면 **허용**을 눌러 주세요.
 
+### 리눅스: 앱 메뉴 아이콘으로 설치하기 (추천)
+우분투·elementary OS·민트 등. 터미널에서 scoremate 폴더로 이동한 뒤 한 번만 실행하세요.
+```bash
+sudo apt install -y python3-venv
+cd ~/다운로드/scoremate
+bash install_linux_app.sh
+```
+- 앱 메뉴에 **스코어메이트** 아이콘이 생겨요. 누르면 서버가 뒤에서 켜지고 브라우저가 열려요(이미 켜져 있으면 브라우저만).
+- 프로그램은 `~/.local/share/ScoreMate`로 복사되므로 다운로드 폴더의 원본은 지워도 돼요.
+- 브라우저 탭을 닫으면 3분 뒤 서버가 저절로 꺼져요. 기록은 `~/.local/share/ScoreMate/server.log`.
+- PDF·사진 인식을 쓰려면 Audiveris 우분투용 `.deb`를 설치하세요(`sudo apt install -y ./Audiveris-…-ubuntu24.04-x86_64.deb`).
+
 ### 한글 가사 인식 (선택)
 Audiveris가 가사·코드 글자를 읽을 때 기본은 영어예요. 한글 가사도 읽게 하려면 Tesseract 한국어 데이터를 설치하세요.
 ```bash
@@ -200,6 +212,7 @@ docker run -p 127.0.0.1:8765:8765 -e SCOREMATE_PASSWORD=원하는비밀번호 sc
 scoremate/
 ├─ run.bat / run.sh        실행 스크립트
 ├─ install_mac_app.sh      Mac 앱(Dock 아이콘) 설치
+├─ install_linux_app.sh    리눅스 앱(앱 메뉴 아이콘) 설치
 ├─ mac/                    앱 아이콘
 ├─ server/app.py           웹 서버 + 악보 인식(Audiveris 연동)
 ├─ server/tabomr.py        타브(TAB) 인식기
