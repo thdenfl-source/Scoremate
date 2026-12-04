@@ -190,6 +190,23 @@ export function parseMusicXML(xmlText) {
       let pos = 0; let maxPos = 0;
       let lastEvent = null;
       const voicePos = {}; // voice → 현재 끝 위치
+      // 보표+성부 → 실제 성부 키. 다른 보표가 같은 성부 번호를 겹쳐 쓰면(<backup> 뒤 voice 1 재사용) 새 번호를 줌
+      const vKey = {}; const vOwner = {};
+      const voiceKey = (voice, staff, start) => {
+        const sk = `${staff}:${voice}`;
+        if (vKey[sk]) return vKey[sk];
+        let key = voice;
+        const taken = (k) => m.voices[k] && vOwner[k] !== sk && start < (voicePos[k] || 0);
+        if (taken(key)) {
+          let n = Number(voice) > 0 ? (staff - 1) * 4 + Number(voice) : 1;
+          if (String(n) === voice) n += 4;
+          while (m.voices[String(n)] || vOwner[String(n)]) n++;
+          key = String(n);
+        }
+        vKey[sk] = key;
+        if (!vOwner[key]) vOwner[key] = sk;
+        return key;
+      };
       const pushEvent = (voice, ev, start) => {
         const list = (m.voices[voice] = m.voices[voice] || []);
         const vp = voicePos[voice] || 0;
@@ -356,7 +373,7 @@ export function parseMusicXML(xmlText) {
               ev.dots = fit ? fit[2] : 0;
               if (ev.measureRest) { ev.type = 'whole'; ev.dots = 0; }
             }
-            pushEvent(voice, ev, pos);
+            pushEvent(voiceKey(voice, staff, pos), ev, pos);
             lastEvent = ev;
             pos += dur;
             maxPos = Math.max(maxPos, pos);
@@ -807,6 +824,41 @@ export function layoutBreaks(score) {
   return out;
 }
 
+// 잇단음표 묶음 시작/끝 표시 (_tupStart/_tupStop)
+// 길이(tick)로 셈: 모인 길이가 normal × 기본 음가에 닿으면 닫음. 쉼표도 셈, 섞인 음가(4분+8분)도 됨.
+// 원본에서 <tuplet>을 이미 가진 묶음은 건드리지 않음. 시작한 묶음은 반드시 닫음.
+function markTuplets(list) {
+  const xmlOf = (ev) => (ev.rest ? ev.restNotationsXml || '' : ev.notes.map((n) => n.notationsXml || '').join(''));
+  let explicit = 0; // 원본 <tuplet> 묶음 안인지 (겹침 수)
+  let run = null; // { evs, acc, units, tm }
+  const close = () => {
+    if (run && run.evs.length > 1) { run.evs[0]._tupStart = true; run.evs[run.evs.length - 1]._tupStop = true; }
+    run = null;
+  };
+  for (const ev of list) {
+    ev._tupStart = false; ev._tupStop = false;
+    if (ev.grace) continue;
+    const x = xmlOf(ev);
+    const st = (x.match(/<tuplet\b[^>]*type="start"/g) || []).length;
+    const sp = (x.match(/<tuplet\b[^>]*type="stop"/g) || []).length;
+    if (st || sp || explicit > 0) {
+      close();
+      explicit = Math.max(0, explicit + st - sp);
+      continue;
+    }
+    const tm = ev.timeMod;
+    if (!tm || (ev.rest && ev.hidden)) { close(); continue; }
+    if (run && (run.tm.actual !== tm.actual || run.tm.normal !== tm.normal)) close();
+    if (!run) run = { evs: [], acc: 0, units: [], tm };
+    run.evs.push(ev);
+    run.acc += ev.dur;
+    run.units.push(TYPE_TICKS[ev.type] || ev.dur);
+    const done = run.units.some((u) => Math.abs(run.acc - tm.normal * u) <= 1) || run.acc >= tm.normal * Math.max(...run.units) - 1;
+    if (done) close();
+  }
+  close();
+}
+
 function writeMeasures(out, p, tab, brk = new Map()) {
     p.measures.forEach((m, mi) => {
       out.push(`<measure number="${esc(m.number || mi + 1)}"${m.implicit ? ' implicit="yes"' : ''}>`);
@@ -857,22 +909,12 @@ function writeMeasures(out, p, tab, brk = new Map()) {
         }
         let pos = 0;
         let prevEv = null;
-        let tupletRun = null;
+        markTuplets(list);
         for (const ev of list) {
           if (first) {
             while (dirs.length && dirs[0].tick <= pos) out.push(dirs.shift().xml);
             while (harms.length && harms[0].tick <= pos) out.push(chordToXML(harms.shift().chord));
           }
-          // 잇단음표 묶음 시작/끝 표시
-          ev._tupStart = false; ev._tupStop = false;
-          if (ev.timeMod && !ev.rest && !(ev.notes[0]?.notationsXml || '').includes('<tuplet')) {
-            if (!tupletRun) tupletRun = { left: ev.timeMod.actual, events: [] };
-            tupletRun.events.push(ev);
-            tupletRun.left -= ev.dots ? 1.5 : 1;
-            ev._tupStart = tupletRun.events.length === 1;
-            ev._tupStop = tupletRun.left <= 0.01;
-            if (ev._tupStop) tupletRun = null;
-          } else if (!ev.timeMod) tupletRun = null;
           const words = techWords(ev, prevEv);
           if (words) out.push(`<direction placement="above" id="sm-tech-${++techDirId}"><direction-type><words font-size="8" font-style="italic">${words}</words></direction-type><voice>${v}</voice><staff>${tab ? 1 : ev.staff}</staff></direction>`);
           if (!ev.grace) prevEv = ev;
@@ -936,7 +978,8 @@ function eventXML(ev, voice) {
   const typeXml = `<type>${ev.type}</type>${'<dot/>'.repeat(ev.dots || 0)}`;
   const tmXml = ev.timeMod ? `<time-modification><actual-notes>${ev.timeMod.actual}</actual-notes><normal-notes>${ev.timeMod.normal}</normal-notes></time-modification>` : '';
   if (ev.rest) {
-    return `<note><rest${ev.measureRest ? ' measure="yes"' : ''}/><duration>${ev.dur}</duration><voice>${voice}</voice>${ev.measureRest ? '' : typeXml}${tmXml}<staff>${ev.staff}</staff>${ev.restNotationsXml ? `<notations>${ev.restNotationsXml}</notations>` : ''}${imgPI(ev)}</note>`;
+    const rn = (ev.restNotationsXml || '') + (ev._tupStart ? '<tuplet type="start" bracket="yes"/>' : '') + (ev._tupStop ? '<tuplet type="stop"/>' : '');
+    return `<note><rest${ev.measureRest ? ' measure="yes"' : ''}/><duration>${ev.dur}</duration><voice>${voice}</voice>${ev.measureRest ? '' : typeXml}${tmXml}<staff>${ev.staff}</staff>${rn ? `<notations>${rn}</notations>` : ''}${imgPI(ev)}</note>`;
   }
   const parts = [];
   ev.notes.forEach((n, i) => {
@@ -1013,19 +1056,28 @@ export function transposePart(score, part, semis) {
   refreshTimes(score);
 }
 
+// 조표 변화 dF(5도 수)와 반음 수 semis에 맞는 음이름 단계 이동
+// (dF 5도 = 4·dF 단계 / 7·dF 반음 — 옥타브를 빼서 semis에 맞춤. |dF| ≥ 7 도 맞게 셈)
+function stepsForFifths(dF, semis) {
+  if (mod(7 * dF - semis, 12)) return mod(4 * dF, 7) + 7 * Math.round((semis - mod(7 * dF, 12)) / 12); // 맞지 않는 조합: 예전 방식
+  return 4 * dF - 7 * Math.round((7 * dF - semis) / 12);
+}
+
 function transposePartBy(part, semis, dF) {
-  const s0 = mod(7 * dF, 12);
-  const octs = Math.round((semis - s0) / 12);
-  const dSteps = mod(4 * dF, 7) + 7 * octs;
+  // 조바꿈 조표는 ±7 안으로 감싸므로, 마디마다 그 조표와 맞는 dF로 음이름을 정함
+  let curDF = dF;
+  let dSteps = stepsForFifths(curDF, semis);
   {
     for (const m of part.measures) {
-      for (const h of m.harmonies || []) h.chord = transposeChord(h.chord, dSteps, semis);
       if (m.attrs?.key) {
         let nf = m.attrs.key.fifths + dF;
         while (nf > 7) nf -= 12;
         while (nf < -7) nf += 12;
+        curDF = nf - m.attrs.key.fifths;
+        dSteps = stepsForFifths(curDF, semis);
         m.attrs.key = { ...m.attrs.key, fifths: nf };
       }
+      for (const h of m.harmonies || []) h.chord = transposeChord(h.chord, dSteps, semis);
       for (const list of Object.values(m.voices)) {
         for (const ev of list) {
           for (const n of ev.notes) {

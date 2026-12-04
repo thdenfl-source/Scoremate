@@ -113,10 +113,11 @@ export async function decodeAudio(arrayBuffer) {
 export async function analyze(samples, onProgress = () => {}) {
   for (;;) {
     const { bp } = await loadModel();
-    const frames = []; const onsets = []; const contours = [];
+    // 프레임마다 88음 값(Float32Array). contours(음높이 미세 변화)는 쓰지 않아서 받지 않음
+    const frames = []; const onsets = [];
     try {
-      await bp.evaluateModel(samples, (f, o, c) => { frames.push(...f); onsets.push(...o); contours.push(...c); }, (p) => onProgress(p));
-      return { frames, onsets, contours };
+      await bp.evaluateModel(samples, (f, o) => { for (const r of f) frames.push(r); for (const r of o) onsets.push(r); }, (p) => onProgress(p));
+      return { frames, onsets };
     } catch (e) {
       if (!GPU_ERR.test(String(e?.message || e)) || !(await fallBack())) throw e;
       onProgress(0);

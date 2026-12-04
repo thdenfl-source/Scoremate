@@ -36,16 +36,6 @@ export class BasicPitch {
             pitchBends: note.pitchBends,
         }));
     }
-    async evaluateSingleFrame(reshapedInput, batchNumber) {
-        const model = await this.model;
-        const singleBatch = tf.slice(reshapedInput, batchNumber, 1);
-        const results = model.execute(singleBatch, [
-            OUTPUT_TO_TENSOR_NAME.frames,
-            OUTPUT_TO_TENSOR_NAME.onsets,
-            OUTPUT_TO_TENSOR_NAME.contours,
-        ]);
-        return [results[0], results[1], results[2]];
-    }
     async prepareData(singleChannelAudioData) {
         // tf.signal.frame(앞에 0 채움, padEnd=true, 0)과 똑같이 — 직접 잘라서 (wasm 계산 방식에서도 되게)
         const lead = Math.floor(OVERLAP_LENGTH_FRAMES / 2);
@@ -68,6 +58,8 @@ export class BasicPitch {
         const outputShape = rawOutput.shape;
         return rawOutput.reshape([outputShape[0] * outputShape[1], outputShape[2]]);
     }
+    // 창(2초)마다 모델 실행 → onComplete(frames 행들, onsets 행들) — 각 행은 Float32Array(88)
+    // 중간 텐서는 tf.tidy로 모두 정리 (긴 곡에서 메모리가 쌓이지 않게). contours는 쓰지 않아서 계산하지 않음
     async evaluateModel(resampledBuffer, onComplete, percentCallback) {
         let singleChannelAudioData;
         if (resampledBuffer instanceof Float32Array) {
@@ -84,33 +76,47 @@ export class BasicPitch {
             }
             singleChannelAudioData = resampledBuffer.getChannelData(0);
         }
+        const model = await this.model;
         const [reshapedInput, audioOriginalLength] = await this.prepareData(singleChannelAudioData);
-        const nOutputFramesOriginal = Math.floor(audioOriginalLength * (ANNOTATIONS_FPS / AUDIO_SAMPLE_RATE));
-        let calculatedFrames = 0;
-        for (let i = 0; i < reshapedInput.shape[0]; ++i) {
-            percentCallback(i / reshapedInput.shape[0]);
-            const [resultingFrames, resultingOnsets, resultingContours] = await this.evaluateSingleFrame(reshapedInput, i);
-            let unwrappedResultingFrames = this.unwrapOutput(resultingFrames);
-            let unwrappedResultingOnsets = this.unwrapOutput(resultingOnsets);
-            let unwrappedResultingContours = this.unwrapOutput(resultingContours);
-            const calculatedFramesTmp = unwrappedResultingFrames.shape[0];
-            if (calculatedFrames >= nOutputFramesOriginal) {
-                continue;
+        try {
+            const nOutputFramesOriginal = Math.floor(audioOriginalLength * (ANNOTATIONS_FPS / AUDIO_SAMPLE_RATE));
+            const nBatches = reshapedInput.shape[0];
+            let calculatedFrames = 0;
+            for (let i = 0; i < nBatches; ++i) {
+                percentCallback(i / nBatches);
+                if (calculatedFrames >= nOutputFramesOriginal) {
+                    continue; // 이미 다 나옴 — 남은 창은 계산하지 않음
+                }
+                let calculatedFramesTmp = 0;
+                const [fT, oT] = tf.tidy(() => {
+                    const singleBatch = tf.slice(reshapedInput, i, 1);
+                    const results = model.execute(singleBatch, [OUTPUT_TO_TENSOR_NAME.frames, OUTPUT_TO_TENSOR_NAME.onsets]);
+                    let uf = this.unwrapOutput(results[0]);
+                    let uo = this.unwrapOutput(results[1]);
+                    calculatedFramesTmp = uf.shape[0];
+                    if (calculatedFramesTmp + calculatedFrames >= nOutputFramesOriginal) {
+                        const framesToOutput = nOutputFramesOriginal - calculatedFrames;
+                        uf = uf.slice([0, 0], [framesToOutput, -1]);
+                        uo = uo.slice([0, 0], [framesToOutput, -1]);
+                    }
+                    return [uf, uo];
+                });
+                calculatedFrames += calculatedFramesTmp;
+                let fd; let od;
+                try {
+                    [fd, od] = await Promise.all([fT.data(), oT.data()]);
+                }
+                finally {
+                    tf.dispose([fT, oT]);
+                }
+                const nRows = fT.shape[0]; const nCols = fT.shape[1];
+                const rows = (d) => Array.from({ length: nRows }, (_, r) => d.subarray(r * nCols, (r + 1) * nCols));
+                onComplete(rows(fd), rows(od));
             }
-            if (calculatedFramesTmp + calculatedFrames >= nOutputFramesOriginal) {
-                const framesToOutput = nOutputFramesOriginal - calculatedFrames;
-                unwrappedResultingFrames = unwrappedResultingFrames.slice([0, 0], [framesToOutput, -1]);
-                unwrappedResultingOnsets = unwrappedResultingOnsets.slice([0, 0], [framesToOutput, -1]);
-                unwrappedResultingContours = unwrappedResultingContours.slice([0, 0], [framesToOutput, -1]);
-            }
-            calculatedFrames += calculatedFramesTmp;
-            const fa = await unwrappedResultingFrames.array();
-            const oa = await unwrappedResultingOnsets.array();
-            const ca = await unwrappedResultingContours.array();
-            tf.dispose([resultingFrames, resultingOnsets, resultingContours, unwrappedResultingFrames, unwrappedResultingOnsets, unwrappedResultingContours]);
-            onComplete(fa, oa, ca);
         }
-        tf.dispose(reshapedInput);
+        finally {
+            tf.dispose(reshapedInput);
+        }
         percentCallback(1.0);
     }
 }
@@ -139,19 +145,6 @@ function argMax(arr) {
         : arr.reduce((maxIndex, currentValue, index) => arr[maxIndex] > currentValue ? maxIndex : index, -1);
 }
 const argMaxAxis1 = (arr) => arr.map(row => argMax(row));
-function whereGreaterThanAxis1(arr2d, threshold) {
-    const outputX = [];
-    const outputY = [];
-    for (let i = 0; i < arr2d.length; i++) {
-        for (let j = 0; j < arr2d[i].length; j++) {
-            if (arr2d[i][j] > threshold) {
-                outputX.push(i);
-                outputY.push(j);
-            }
-        }
-    }
-    return [outputX, outputY];
-}
 function meanStdDev(array) {
     const [sum, sumSquared, count] = array.reduce((prev, row) => {
         const [rowSum, rowSumsSquared, rowCount] = row.reduce((p, value) => [p[0] + value, p[1] + value * value, p[2] + 1], [0, 0, 0]);
@@ -160,51 +153,6 @@ function meanStdDev(array) {
     const mean = sum / count;
     const std = Math.sqrt((1 / (count - 1)) * (sumSquared - (sum * sum) / count));
     return [mean, std];
-}
-function globalMax(array) {
-    return array.reduce((prev, row) => Math.max(prev, ...row), 0);
-}
-function min3dForAxis0(array) {
-    const minArray = array[0].map(v => v.slice());
-    for (let x = 1; x < array.length; ++x) {
-        for (let y = 0; y < array[0].length; ++y) {
-            for (let z = 0; z < array[0][0].length; ++z) {
-                minArray[y][z] = Math.min(minArray[y][z], array[x][y][z]);
-            }
-        }
-    }
-    return minArray;
-}
-function argRelMax(array, order = 1) {
-    const result = [];
-    for (let col = 0; col < array[0].length; ++col) {
-        for (let row = 0; row < array.length; ++row) {
-            let isRelMax = true;
-            for (let comparisonRow = Math.max(0, row - order); isRelMax && comparisonRow <= Math.min(array.length - 1, row + order); ++comparisonRow) {
-                if (comparisonRow !== row) {
-                    isRelMax = isRelMax && array[row][col] > array[comparisonRow][col];
-                }
-            }
-            if (isRelMax) {
-                result.push([row, col]);
-            }
-        }
-    }
-    return result;
-}
-function max3dForAxis0(array) {
-    const maxArray = array[0].map(v => v.slice());
-    for (let x = 1; x < array.length; ++x) {
-        for (let y = 0; y < array[0].length; ++y) {
-            for (let z = 0; z < array[0][0].length; ++z) {
-                maxArray[y][z] = Math.max(maxArray[y][z], array[x][y][z]);
-            }
-        }
-    }
-    return maxArray;
-}
-function isNotNull(t) {
-    return t !== null;
 }
 function constrainFrequency(onsets, frames, maxFreq, minFreq) {
     if (maxFreq) {
@@ -226,28 +174,7 @@ function constrainFrequency(onsets, frames, maxFreq, minFreq) {
         }
     }
 }
-function getInferredOnsets(onsets, frames, nDiff = 2) {
-    const diffs = Array.from(Array(nDiff).keys())
-        .map(n => n + 1)
-        .map(n => {
-        const framesAppended = Array(n)
-            .fill(Array(frames[0].length).fill(0))
-            .concat(frames);
-        const nPlus = framesAppended.slice(n);
-        const minusN = framesAppended.slice(0, -n);
-        if (nPlus.length !== minusN.length) {
-            throw new Error(`nPlus length !== minusN length: ${nPlus.length} !== ${minusN.length}`);
-        }
-        return nPlus.map((row, r) => row.map((v, c) => v - minusN[r][c]));
-    });
-    let frameDiff = min3dForAxis0(diffs);
-    frameDiff = frameDiff.map(row => row.map(v => Math.max(v, 0)));
-    frameDiff = frameDiff.map((row, r) => (r < nDiff ? row.fill(0) : row));
-    const onsetMax = globalMax(onsets);
-    const frameDiffMax = globalMax(frameDiff);
-    frameDiff = frameDiff.map(row => row.map(v => (onsetMax * v) / frameDiffMax));
-    return max3dForAxis0([onsets, frameDiff]);
-}
+// 원본과 같은 음을 내되, 큰 배열을 여러 번 복사하지 않고 melodia 단계의 최댓값 찾기를 한 번 정렬로 (긴 곡도 빠르게)
 export function outputToNotesPoly(frames, onsets, onsetThresh = 0.5, frameThresh = 0.3, minNoteLen = 5, inferOnsets = true, maxFreq = null, minFreq = null, melodiaTrick = true, energyTolerance = 11) {
     let inferredFrameThresh = frameThresh;
     if (inferredFrameThresh === null) {
@@ -255,106 +182,109 @@ export function outputToNotesPoly(frames, onsets, onsetThresh = 0.5, frameThresh
         inferredFrameThresh = mean + std;
     }
     const nFrames = frames.length;
+    if (!nFrames) return [];
+    const nCols = frames[0].length;
     constrainFrequency(onsets, frames, maxFreq, minFreq);
-    let inferredOnsets = onsets;
+    // 음 시작 세기 (원본 getInferredOnsets와 같은 계산, 평평한 배열)
+    const N = nFrames * nCols;
+    const inferred = new Float64Array(N);
     if (inferOnsets) {
-        inferredOnsets = getInferredOnsets(onsets, frames);
+        const nDiff = 2;
+        let onsetMax = 0;
+        for (let r = 0; r < nFrames; r++) for (let c = 0; c < nCols; c++) onsetMax = Math.max(onsetMax, onsets[r][c]);
+        let frameDiffMax = 0;
+        for (let r = 0; r < nFrames; r++) {
+            for (let c = 0; c < nCols; c++) {
+                let v = 0;
+                if (r >= nDiff) {
+                    const cur = frames[r][c];
+                    v = Math.max(Math.min(cur - frames[r - 1][c], cur - frames[r - 2][c]), 0);
+                }
+                inferred[r * nCols + c] = v;
+                frameDiffMax = Math.max(frameDiffMax, v);
+            }
+        }
+        for (let r = 0; r < nFrames; r++) {
+            for (let c = 0; c < nCols; c++) {
+                const i = r * nCols + c;
+                inferred[i] = Math.max(onsets[r][c], (onsetMax * inferred[i]) / frameDiffMax);
+            }
+        }
     }
-    const peakThresholdMatrix = inferredOnsets.map(o => o.map(() => 0));
-    argRelMax(inferredOnsets).forEach(([row, col]) => {
-        peakThresholdMatrix[row][col] = inferredOnsets[row][col];
-    });
-    const [noteStarts, freqIdxs] = whereGreaterThanAxis1(peakThresholdMatrix, onsetThresh);
-    noteStarts.reverse();
-    freqIdxs.reverse();
-    const remainingEnergy = frames.map(frame => frame.slice());
-    const noteEvents = noteStarts
-        .map((noteStartIdx, idx) => {
-        const freqIdx = freqIdxs[idx];
-        if (noteStartIdx >= nFrames - 1) {
-            return null;
-        }
-        let i = noteStartIdx + 1;
-        let k = 0;
-        while (i < nFrames - 1 && k < energyTolerance) {
-            if (remainingEnergy[i][freqIdx] < inferredFrameThresh) {
-                k += 1;
+    else {
+        for (let r = 0; r < nFrames; r++) for (let c = 0; c < nCols; c++) inferred[r * nCols + c] = onsets[r][c];
+    }
+    // 열마다 앞뒤 프레임보다 큰 곳(봉우리) 중 기준값을 넘는 곳 → 늦은 프레임·높은 음부터 처리
+    const isPeak = (r, c) => {
+        const v = inferred[r * nCols + c];
+        if (r > 0 && !(v > inferred[(r - 1) * nCols + c])) return false;
+        if (r < nFrames - 1 && !(v > inferred[(r + 1) * nCols + c])) return false;
+        return true;
+    };
+    // 남은 에너지: 원본 행이 Float32Array면 같은 정밀도로 (값이 그대로라 결과 같음)
+    const Rem = frames[0] instanceof Float32Array ? Float32Array : Float64Array;
+    const rem = new Rem(N);
+    for (let r = 0; r < nFrames; r++) rem.set(frames[r], r * nCols);
+    const zero3 = (j, freqIdx) => {
+        rem[j * nCols + freqIdx] = 0;
+        if (freqIdx < MAX_FREQ_IDX) rem[j * nCols + freqIdx + 1] = 0;
+        if (freqIdx > 0) rem[j * nCols + freqIdx - 1] = 0;
+    };
+    const ampOf = (a, b, freqIdx) => {
+        let sum = 0;
+        for (let j = a; j < b; j++) sum += frames[j][freqIdx];
+        return sum / (b - a);
+    };
+    const noteEvents = [];
+    for (let noteStartIdx = nFrames - 1; noteStartIdx >= 0; noteStartIdx--) {
+        for (let freqIdx = nCols - 1; freqIdx >= 0; freqIdx--) {
+            const pv = isPeak(noteStartIdx, freqIdx) ? inferred[noteStartIdx * nCols + freqIdx] : 0;
+            if (!(pv > onsetThresh)) continue;
+            if (noteStartIdx >= nFrames - 1) continue;
+            let i = noteStartIdx + 1;
+            let k = 0;
+            while (i < nFrames - 1 && k < energyTolerance) {
+                if (rem[i * nCols + freqIdx] < inferredFrameThresh) k += 1;
+                else k = 0;
+                i += 1;
             }
-            else {
-                k = 0;
-            }
-            i += 1;
+            i -= k;
+            if (i - noteStartIdx <= minNoteLen) continue;
+            for (let j = noteStartIdx; j < i; ++j) zero3(j, freqIdx);
+            noteEvents.push({
+                startFrame: noteStartIdx,
+                durationFrames: i - noteStartIdx,
+                pitchMidi: freqIdx + MIDI_OFFSET,
+                amplitude: ampOf(noteStartIdx, i, freqIdx),
+            });
         }
-        i -= k;
-        if (i - noteStartIdx <= minNoteLen) {
-            return null;
-        }
-        for (let j = noteStartIdx; j < i; ++j) {
-            remainingEnergy[j][freqIdx] = 0;
-            if (freqIdx < MAX_FREQ_IDX) {
-                remainingEnergy[j][freqIdx + 1] = 0;
-            }
-            if (freqIdx > 0) {
-                remainingEnergy[j][freqIdx - 1] = 0;
-            }
-        }
-        const amplitude = frames
-            .slice(noteStartIdx, i)
-            .reduce((prev, row) => prev + row[freqIdx], 0) /
-            (i - noteStartIdx);
-        return {
-            startFrame: noteStartIdx,
-            durationFrames: i - noteStartIdx,
-            pitchMidi: freqIdx + MIDI_OFFSET,
-            amplitude: amplitude,
-        };
-    })
-        .filter(isNotNull);
+    }
     if (melodiaTrick === true) {
-        while (globalMax(remainingEnergy) > inferredFrameThresh) {
-            const [iMid, freqIdx] = remainingEnergy.reduce((prevCoord, currRow, rowIdx) => {
-                const colMaxIdx = argMax(currRow);
-                return currRow[colMaxIdx] >
-                    remainingEnergy[prevCoord[0]][prevCoord[1]]
-                    ? [rowIdx, colMaxIdx]
-                    : prevCoord;
-            }, [0, 0]);
-            remainingEnergy[iMid][freqIdx] = 0;
+        // 원본은 매번 전체에서 가장 큰 칸을 찾음(같은 값이면 [0,0] → 앞 프레임 → 높은 음 순).
+        // 칸 값은 0으로만 바뀌므로, 기준값을 넘는 칸을 한 번 같은 순서로 정렬해 두고 차례로 꺼내면 같은 결과
+        const cand = [];
+        for (let i = 0; i < N; i++) if (rem[i] > inferredFrameThresh) cand.push(i);
+        cand.sort((a, b) => (rem[b] - rem[a]) || (a === 0 ? -1 : b === 0 ? 1 : 0) || (Math.floor(a / nCols) - Math.floor(b / nCols)) || (b - a));
+        for (const cell of cand) {
+            if (!(rem[cell] > inferredFrameThresh)) continue; // 이미 지워진 칸
+            const iMid = Math.floor(cell / nCols);
+            const freqIdx = cell - iMid * nCols;
+            rem[cell] = 0;
             let i = iMid + 1;
             let k = 0;
             while (i < nFrames - 1 && k < energyTolerance) {
-                if (remainingEnergy[i][freqIdx] < inferredFrameThresh) {
-                    k += 1;
-                }
-                else {
-                    k = 0;
-                }
-                remainingEnergy[i][freqIdx] = 0;
-                if (freqIdx < MAX_FREQ_IDX) {
-                    remainingEnergy[i][freqIdx + 1] = 0;
-                }
-                if (freqIdx > 0) {
-                    remainingEnergy[i][freqIdx - 1] = 0;
-                }
+                if (rem[i * nCols + freqIdx] < inferredFrameThresh) k += 1;
+                else k = 0;
+                zero3(i, freqIdx);
                 i += 1;
             }
             const iEnd = i - 1 - k;
             i = iMid - 1;
             k = 0;
             while (i > 0 && k < energyTolerance) {
-                if (remainingEnergy[i][freqIdx] < inferredFrameThresh) {
-                    k += 1;
-                }
-                else {
-                    k = 0;
-                }
-                remainingEnergy[i][freqIdx] = 0;
-                if (freqIdx < MAX_FREQ_IDX) {
-                    remainingEnergy[i][freqIdx + 1] = 0;
-                }
-                if (freqIdx > 0) {
-                    remainingEnergy[i][freqIdx - 1] = 0;
-                }
+                if (rem[i * nCols + freqIdx] < inferredFrameThresh) k += 1;
+                else k = 0;
+                zero3(i, freqIdx);
                 i -= 1;
             }
             const iStart = i + 1 + k;
@@ -364,16 +294,12 @@ export function outputToNotesPoly(frames, onsets, onsetThresh = 0.5, frameThresh
             if (iEnd >= nFrames) {
                 throw new Error(`iEnd is past end of times. (iEnd, times.length): (${iEnd}, ${nFrames})`);
             }
-            const amplitude = frames.slice(iStart, iEnd).reduce((sum, row) => sum + row[freqIdx], 0) /
-                (iEnd - iStart);
-            if (iEnd - iStart <= minNoteLen) {
-                continue;
-            }
+            if (iEnd - iStart <= minNoteLen) continue;
             noteEvents.push({
                 startFrame: iStart,
                 durationFrames: iEnd - iStart,
                 pitchMidi: freqIdx + MIDI_OFFSET,
-                amplitude: amplitude,
+                amplitude: ampOf(iStart, iEnd, freqIdx),
             });
         }
     }

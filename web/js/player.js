@@ -112,6 +112,7 @@ const CHORD_TONES = {
   'major-sixth': [0, 4, 7, 9], 'minor-sixth': [0, 3, 7, 9], 'dominant-ninth': [0, 4, 7, 10, 14], 'major-ninth': [0, 4, 7, 11, 14],
   'minor-ninth': [0, 3, 7, 10, 14], 'dominant-11th': [0, 4, 7, 10, 17], 'dominant-13th': [0, 4, 7, 10, 21], 'suspended-fourth': [0, 5, 7],
   'suspended-second': [0, 2, 7], power: [0, 7], 'major-minor': [0, 3, 7, 11],
+  'minor-11th': [0, 3, 7, 10, 17], 'minor-13th': [0, 3, 7, 10, 21], 'major-11th': [0, 4, 7, 11, 17], 'major-13th': [0, 4, 7, 11, 21], 'augmented-seventh': [0, 4, 8, 10],
 };
 const PCS = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 export const ACCOMP_INST = { piano: 'acoustic_grand_piano', guitar: 'acoustic_guitar_steel' };
@@ -154,6 +155,8 @@ function accompNotes(score, segs, style, partIndex) {
   }
   return out;
 }
+
+const TIE_TOL = TPQ / 16; // 붙임줄 이음 허용 오차 (tick)
 
 export function buildTimeline(score, { tempoScale = 1, accomp = 'off' } = {}) {
   const order = playOrder(score);
@@ -241,10 +244,15 @@ export function buildTimeline(score, { tempoScale = 1, accomp = 'off' } = {}) {
               const midi0 = pitchToMidi(n) + part.transposeChromatic;
               const tch = n.tech || {};
               if (n.tieStop && pendingTies.has(midi0)) {
-                const prevNote = pendingTies.get(midi0);
-                prevNote.end = start + ev.dur;
-                if (!n.tieStart) pendingTies.delete(midi0);
-                continue;
+                const pt = pendingTies.get(midi0);
+                // 앞 음이 바로 여기서 끝날 때만 붙임 (끊긴 붙임줄이 한참 뒤 같은 음을 삼키지 않게)
+                if (Math.abs(pt.end - start) <= TIE_TOL) {
+                  pt.end = start + ev.dur;
+                  pt.note.end = Math.max(pt.note.end, pt.end);
+                  if (!n.tieStart) pendingTies.delete(midi0);
+                  continue;
+                }
+                pendingTies.delete(midi0);
               }
               let midi = midi0;
               if (tch.harm === 'N' && n.fret != null) midi = midi0 - n.fret + (NATURAL_HARM[n.fret] ?? n.fret + 12);
@@ -268,7 +276,7 @@ export function buildTimeline(score, { tempoScale = 1, accomp = 'off' } = {}) {
               const note = { part: pi, midi, start, end, vel: Math.min(1, (tch.ghost ? vel * 0.45 : vel) * accent), fx, string: n.string, fret: n.fret };
               notes.push(note);
               evNotes.push({ note, tech: tch, string: n.string });
-              if (n.tieStart) pendingTies.set(midi0, note);
+              if (n.tieStart) pendingTies.set(midi0, { note, end: start + ev.dur });
             }
             // 이어지는 음 연결 (같은 줄 우선, 없으면 가장 가까운 음)
             for (const lk of links) {
@@ -492,6 +500,12 @@ export class Player {
     out.connect(g); g.connect(this.channelIn(ch));
     node.start(when);
     node.stop(when + dur + release + 0.05);
+    this.track(node);
+  }
+
+  // 실시간 연주 중 예약한 소리: 정지할 때 함께 끊도록 기억 (파일 만들기 중에는 제외)
+  track(node) {
+    if (this.rendering) return;
     this.active.push(node);
     node.onended = () => { this.active = this.active.filter((x) => x !== node); };
   }
@@ -525,11 +539,13 @@ export class Player {
       o.frequency.setValueAtTime(f0, when);
       if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, when + decay * 0.6);
       env(o, peak, decay); o.start(when); o.stop(when + decay + 0.05);
+      this.track(o);
     };
     const noise = (type, freq, q, peak, decay) => {
       const s = ctx.createBufferSource(); s.buffer = this.noise();
       const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
       s.connect(f); env(f, peak, decay); s.start(when); s.stop(when + decay + 0.05);
+      this.track(s);
     };
     const TOMS = { 41: 82, 43: 98, 45: 115, 47: 138, 48: 160, 50: 185 };
     if (midi === 35 || midi === 36) { tone('sine', 150, 42, amp * 1.4, 0.38); noise('lowpass', 900, 0.7, amp * 0.25, 0.03); }
@@ -557,10 +573,12 @@ export class Player {
     g.gain.exponentialRampToValueAtTime(0.0001, when + 0.05);
     o.connect(g); g.connect(this.master);
     o.start(when); o.stop(when + 0.06);
+    this.track(o);
   }
 
   // 단일 음 미리듣기 (편집 시)
   async preview(key, midi) {
+    if (this.rendering) return; // 소리 파일을 만드는 중에는 섞이지 않게
     this.ensureCtx();
     await this.prepare(key, [midi]);
     this.voice(key, midi, this.ctx.currentTime + 0.01, 0.45, 0.7);
@@ -585,8 +603,13 @@ export class Player {
   // opts: { loop: {startTick, endTick} | null, countIn: bool, onWrap: (n) => newTimeline | null }
   async play(timeline, parts, fromTick = 0, opts = {}) {
     this.stop(false);
+    const gen = this.gen;
+    // 소리 파일을 만드는 중이면 끝난 뒤에 시작
+    if (this.renderP) { await this.renderP.catch(() => {}); if (gen !== this.gen) return; }
     const ctx = this.ensureCtx();
     await this.prepareFor(timeline, parts);
+    // 기다리는 사이 정지·다른 재생 요청이 있었으면 그만둠
+    if (gen !== this.gen) return;
     this.parts = parts;
     this.loop = opts.loop && opts.loop.endTick > opts.loop.startTick ? opts.loop : null;
     this.onWrap = opts.onWrap || null;
@@ -610,10 +633,11 @@ export class Player {
     this.setTimeline(timeline, ctx.currentTime + lead - timeline.tickToSec(fromTick), fromTick);
     this.shown = { timeline, t0: this.t0, from: 0 };
     this.playing = true;
+    clearInterval(this.timer);
     this.timer = setInterval(() => this.schedule(), 40);
     this.schedule();
     const raf = () => {
-      if (!this.playing) return;
+      if (!this.playing || gen !== this.gen) return;
       // 화면 표시는 실제 소리 시점에 맞춰 타임라인 전환
       if (this.pendingShow && ctx.currentTime >= this.pendingShow.from) { this.shown = this.pendingShow; this.pendingShow = null; }
       const sh = this.shown;
@@ -633,6 +657,20 @@ export class Player {
     if (this.noteIdx < 0) this.noteIdx = tl.notes.length;
     this.beatIdx = tl.beats.findIndex((b) => b.t >= fromSec - 0.001);
     if (this.beatIdx < 0) this.beatIdx = tl.beats.length;
+    // 시작점 앞에서 시작해 걸쳐 있는 음(붙임줄로 넘어온 음 등)은 남은 부분만 울림
+    this.carry = [];
+    for (let i = 0; i < this.noteIdx; i++) {
+      const n = tl.notes[i];
+      if (n.t1 > fromSec + 0.05 && !n.fx?.drum) this.carry.push({ n, from: fromSec });
+    }
+  }
+
+  // 음 하나 예약 (음소거·솔로 확인 포함)
+  playNote(n, when, dur, fx) {
+    const p = this.parts[n.part];
+    if (!p || p.muted || (this.parts.some((q) => q.solo) && !p.solo)) return;
+    if (p.key === 'drums') this.drum(n.midi, when, n.vel, p.volume, n.part);
+    else this.voice(p.key, n.midi, when, dur, n.vel, p.volume, fx, n.part);
   }
 
   schedule() {
@@ -644,6 +682,14 @@ export class Player {
       const endSec = this.loop ? tl.tickToSec(this.loop.endTick) : Infinity;
       const soloAny = this.parts.some((p) => p.solo);
       const notes = tl.notes;
+      for (const { n, from } of this.carry || []) {
+        if (this.parts[n.part]?.key === 'drums') continue;
+        const dur = Math.min(n.t1, endSec) - from;
+        if (dur < 0.03) continue;
+        const { bend, slideIn, legato, ...fx } = n.fx || {}; // 이어지는 부분: 처음 치는 효과는 빼고
+        this.playNote(n, this.t0 + from, dur, fx);
+      }
+      this.carry = [];
       while (this.noteIdx < notes.length && this.t0 + notes[this.noteIdx].t0 < horizon && notes[this.noteIdx].t0 < endSec - 0.0005) {
         const n = notes[this.noteIdx++];
         const p = this.parts[n.part];
@@ -673,7 +719,17 @@ export class Player {
   }
 
   // 악보 전체를 소리 파일로 (실시간보다 빠르게 계산)
-  async renderWav(timeline, parts, { sampleRate = 44100, onProgress } = {}) {
+  async renderWav(timeline, parts, opts = {}) {
+    // 실시간 연주와 오디오 장치를 같이 쓰면 소리가 깨지므로 먼저 멈춤
+    this.stop();
+    const p = this._renderWav(timeline, parts, opts);
+    this.renderP = p;
+    try { return await p; } finally { if (this.renderP === p) this.renderP = null; }
+  }
+
+  async _renderWav(timeline, parts, { sampleRate = 44100, onProgress } = {}) {
+    if (this.renderP) await this.renderP.catch(() => {}); // 앞의 작업이 끝날 때까지
+    this.ensureCtx();
     await this.prepareFor(timeline, parts);
     const dur = timeline.totalSec + 2.5;
     const off = new OfflineAudioContext(2, Math.ceil(dur * sampleRate), sampleRate);
@@ -684,7 +740,7 @@ export class Player {
       this.master.gain.value = 0.9;
       const comp = off.createDynamicsCompressor();
       this.master.connect(comp); comp.connect(off.destination);
-      this.chans = {}; this._rev = null; this._noise = null; this.parts = parts; this.active = [];
+      this.chans = {}; this._rev = null; this._noise = null; this.parts = parts; this.active = []; this.rendering = true;
       const soloAny = parts.some((p) => p.solo);
       timeline.notes.forEach((n, i) => {
         const p = parts[n.part];
@@ -697,7 +753,7 @@ export class Player {
       const buf = await off.startRendering();
       return encodeWav(buf);
     } finally {
-      Object.assign(this, { ctx: saved.ctx, master: saved.master, chans: saved.chans, _rev: saved.rev, _noise: saved.noise, parts: saved.parts, active: saved.active });
+      Object.assign(this, { ctx: saved.ctx, master: saved.master, chans: saved.chans, _rev: saved.rev, _noise: saved.noise, parts: saved.parts, active: saved.active, rendering: false });
     }
   }
 
@@ -708,8 +764,11 @@ export class Player {
   }
 
   stop(hard = true) {
+    this.gen = (this.gen || 0) + 1; // 준비 중인 play()는 이어 가지 않음
     this.playing = false;
     clearInterval(this.timer);
+    this.timer = null;
+    this.carry = [];
     for (const tm of this.countTimers || []) clearTimeout(tm);
     this.countTimers = [];
     this.pendingShow = null;
@@ -761,8 +820,15 @@ export function exportMidi(score, timeline, partKeys) {
     ev.push(0, 0xff, 0x2f, 0);
     tracks.push(ev);
   }
+  // 채널: 드럼은 10번(0부터 9), 나머지는 9를 건너뛰고 차례로 (15개 넘으면 다시 처음부터)
+  const PITCHED = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15];
+  let nextCh = 0;
+  const chOf = score.parts.map((part, pi) => {
+    const drum = part.isDrum || timeline.notes.some((n) => n.part === pi && n.fx?.drum);
+    return drum ? 9 : PITCHED[nextCh++ % PITCHED.length];
+  });
   score.parts.forEach((part, pi) => {
-    const ch = pi >= 9 ? (pi + 1) % 16 : pi;
+    const ch = chOf[pi];
     const msgs = [];
     for (const n of timeline.notes) {
       if (n.part !== pi) continue;
@@ -774,7 +840,7 @@ export function exportMidi(score, timeline, partKeys) {
     const ev = [];
     const name = unescape(encodeURIComponent(part.name || `Part ${pi + 1}`));
     ev.push(0, 0xff, 0x03, ...vlq(name.length), ...str(name));
-    ev.push(0, 0xc0 | ch, partKeys?.[pi] ?? part.program);
+    ev.push(0, 0xc0 | ch, ch === 9 ? 0 : (partKeys?.[pi] ?? part.program ?? 0) & 127);
     let last = 0;
     for (const m of msgs) { ev.push(...vlq(m.t - last), ...m.d); last = m.t; }
     ev.push(0, 0xff, 0x2f, 0);

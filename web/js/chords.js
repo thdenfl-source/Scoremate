@@ -13,7 +13,31 @@ const KINDS = [
   ['sus4', 'suspended-fourth'], ['sus', 'suspended-fourth'], ['sus2', 'suspended-second'], ['7sus4', 'suspended-fourth'], ['5', 'power'], ['add9', 'major'], ['mM7', 'major-minor'],
 ];
 const KIND_OF = Object.fromEntries(KINDS);
-const SUFFIX_OF_KIND = { major: '', minor: 'm', dominant: '7', 'major-seventh': 'maj7', 'minor-seventh': 'm7', diminished: 'dim', 'diminished-seventh': 'dim7', augmented: 'aug', 'half-diminished': 'm7b5', 'major-sixth': '6', 'minor-sixth': 'm6', 'dominant-ninth': '9', 'major-ninth': 'maj9', 'minor-ninth': 'm9', 'dominant-11th': '11', 'dominant-13th': '13', 'suspended-fourth': 'sus4', 'suspended-second': 'sus2', power: '5', 'major-minor': 'mM7' };
+const SUFFIX_OF_KIND = { major: '', minor: 'm', dominant: '7', 'major-seventh': 'maj7', 'minor-seventh': 'm7', diminished: 'dim', 'diminished-seventh': 'dim7', augmented: 'aug', 'half-diminished': 'm7b5', 'major-sixth': '6', 'minor-sixth': 'm6', 'dominant-ninth': '9', 'major-ninth': 'maj9', 'minor-ninth': 'm9', 'dominant-11th': '11', 'dominant-13th': '13', 'suspended-fourth': 'sus4', 'suspended-second': 'sus2', power: '5', 'major-minor': 'mM7', 'minor-11th': 'm11', 'minor-13th': 'm13', 'major-11th': 'maj11', 'major-13th': 'maj13', 'augmented-seventh': 'aug7' };
+
+// 표에 없는 접미사(Am11, Cmi7, Cmadd9 …)는 앞머리로 종류를 짐작
+function inferKind(suffix) {
+  const s = String(suffix || '').replace(/[(),\s]/g, '');
+  if (/^(?:min|mi|m|-)(?:maj|M|Δ)/.test(s)) return 'major-minor';
+  if (/sus2/.test(s)) return 'suspended-second';
+  if (/sus/.test(s)) return 'suspended-fourth';
+  const ext = (r) => r.replace(/add\d+/g, '').replace(/[#b♯♭+\-]\d+/g, ''); // add9·♭9·♯11 같은 덧붙임은 뺌
+  const pick = (r, k13, k11, k9, k7, k0) => { const e = ext(r); return /13/.test(e) ? k13 : /11/.test(e) ? k11 : /9/.test(e) ? k9 : /7/.test(e) ? k7 : k0; };
+  let m;
+  if ((m = s.match(/^(?:maj|M|Δ)(.*)$/))) return pick(m[1], 'major-13th', 'major-11th', 'major-ninth', 'major-seventh', 'major');
+  if ((m = s.match(/^(?:min|mi|m|-)(.*)$/))) {
+    if (/^7[b♭]5/.test(m[1])) return 'half-diminished';
+    if (/^6/.test(m[1])) return 'minor-sixth';
+    return pick(m[1], 'minor-13th', 'minor-11th', 'minor-ninth', 'minor-seventh', 'minor');
+  }
+  if ((m = s.match(/^(?:dim|°)(.*)$/))) return /7/.test(ext(m[1])) ? 'diminished-seventh' : 'diminished';
+  if (/^ø/.test(s)) return 'half-diminished';
+  if ((m = s.match(/^(?:aug|\+)(.*)$/))) return /7/.test(ext(m[1])) ? 'augmented-seventh' : 'augmented';
+  if (/^6/.test(s)) return 'major-sixth';
+  if (/^5$/.test(s)) return 'power';
+  if (/^\d/.test(s)) return pick(s, 'dominant-13th', 'dominant-11th', 'dominant-ninth', 'dominant', 'major');
+  return 'major';
+}
 
 export function parseChord(sym) {
   const s = String(sym || '').trim().replace(/♯/g, '#').replace(/♭/g, 'b');
@@ -24,7 +48,7 @@ export function parseChord(sym) {
   if (!(suffix in KIND_OF) && !/^(?:maj|min|mi|m|M|dim|aug|sus|add|alt|omit|no|°|ø|Δ|\+|-|\d|b|#|\(|\)|,)*$/.test(suffix)) return null;
   return {
     root: m[1], alter: m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0, suffix,
-    kind: KIND_OF[suffix] ?? 'major',
+    kind: KIND_OF[suffix] ?? inferKind(suffix),
     bass: m[4] ? { step: m[4], alter: m[5] === '#' ? 1 : m[5] === 'b' ? -1 : 0 } : null,
   };
 }
@@ -38,19 +62,21 @@ export function chordName(c) {
 export function chordToXML(c) {
   const alt = (a) => (a ? `<root-alter>${a}</root-alter>` : '');
   const balt = (a) => (a ? `<bass-alter>${a}</bass-alter>` : '');
-  return `<harmony print-frame="no"><root><root-step>${c.root}</root-step>${alt(c.alter)}</root><kind text="${c.suffix.replace(/"/g, '')}">${c.kind}</kind>${c.bass ? `<bass><bass-step>${c.bass.step}</bass-step>${balt(c.bass.alter)}</bass>` : ''}</harmony>`;
+  return `<harmony print-frame="no"><root><root-step>${c.root}</root-step>${alt(c.alter)}</root><kind text="${String(c.suffix).replace(/"/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}">${c.kind}</kind>${c.bass ? `<bass><bass-step>${c.bass.step}</bass-step>${balt(c.bass.alter)}</bass>` : ''}</harmony>`;
 }
 
 export function chordFromXML(el) {
   const q = (sel) => el.querySelector(sel)?.textContent.trim();
   const root = q('root > root-step');
-  if (!root) return null;
+  // 음이름은 A~G 한 글자만 (이상한 값이 화면·SVG로 새지 않게)
+  if (!root || !/^[A-G]$/.test(root)) return null;
   const kindEl = el.querySelector('kind');
   const kind = kindEl?.textContent.trim() || 'major';
   const textAttr = kindEl?.getAttribute('text');
-  const suffix = textAttr != null ? textAttr : (SUFFIX_OF_KIND[kind] ?? '');
+  const suffix = (textAttr != null ? textAttr : (SUFFIX_OF_KIND[kind] ?? '')).slice(0, 16);
   const bs = q('bass > bass-step');
-  return { root, alter: Number(q('root > root-alter') || 0), suffix, kind, bass: bs ? { step: bs, alter: Number(q('bass > bass-alter') || 0) } : null };
+  const okBass = bs && /^[A-G]$/.test(bs);
+  return { root, alter: Number(q('root > root-alter') || 0) || 0, suffix, kind, bass: okBass ? { step: bs, alter: Number(q('bass > bass-alter') || 0) || 0 } : null };
 }
 
 // 전조: 음이름 단계 이동(dSteps)과 반음 이동(semis)
@@ -120,8 +146,10 @@ export function chordShape(c) {
 }
 
 // SVG 다이어그램
+const escXml = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export function chordSVG(name, frets, { w = 64, h = 84 } = {}) {
   if (!frets) return '';
+  name = escXml(name);
   const played = frets.filter((f) => f > 0);
   const minF = played.length ? Math.min(...played) : 1;
   const maxF = played.length ? Math.max(...played) : 1;

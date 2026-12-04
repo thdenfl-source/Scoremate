@@ -77,18 +77,32 @@ export function importMidi(buf, name = 'MIDI') {
       }
     }
   });
-  return buildScoreFromNotes([...groups.values()], { ts, tempo, tempos, key, title, name });
+  return buildScoreFromNotes([...groups.values()], { ts, tsList, tempo, tempos, key, title, name });
 }
 
 // 음표 목록(틱 단위) → 악보: 박자 격자에 맞추고, 쉼표·붙임줄·마디를 만듦
 // groups: [{ name, program, ch, notes: [{ midi, start, end, vel }] }]
-export function buildScoreFromNotes(groupsIn, { ts = null, tempo = null, tempos = [], key = null, title = '', name = '악보', grid: gridOpt = 'auto', staves: forceStaves = null, clefs: forceClefs = null } = {}) {
+export function buildScoreFromNotes(groupsIn, { ts = null, tsList = null, tempo = null, tempos = [], key = null, title = '', name = '악보', grid: gridOpt = 'auto', staves: forceStaves = null, clefs: forceClefs = null } = {}) {
   const parts = groupsIn.filter((g) => g.notes.length);
   if (!parts.length) throw new Error('MIDI 파일에 음표가 없습니다.');
   ts = ts || { beats: 4, beatType: 4 };
-  const measureLen = Math.round((ts.beats * 4 * TPQ) / ts.beatType);
   const lastTick = Math.max(...parts.flatMap((g) => g.notes.map((n) => n.end)));
-  const nMeasures = Math.max(1, Math.ceil(lastTick / measureLen));
+  // 마디 경계: 박자 바뀜(tsList)을 따라 마디마다 길이를 정함 (첫 박자는 처음부터 적용)
+  const lenOf = (t) => Math.max(1, Math.round((t.beats * 4 * TPQ) / t.beatType));
+  const changes = (tsList || []).filter((t) => t.beats > 0 && t.beatType > 0).slice().sort((a, b) => a.tick - b.tick);
+  const bars = []; // { start, len, time }
+  {
+    let cur = ts; let t = 0; let ci = 0;
+    while (t < lastTick || !bars.length) {
+      while (ci < changes.length && changes[ci].tick <= t + 1) cur = changes[ci++];
+      const len = lenOf(cur);
+      bars.push({ start: t, len, time: { beats: cur.beats, beatType: cur.beatType } });
+      t += len;
+      if (bars.length > 20000) break;
+    }
+  }
+  const nMeasures = bars.length;
+  const barAt = (tick) => { let i = 0; while (i + 1 < nMeasures && bars[i + 1].start <= tick) i++; return i; };
 
   // 격자: 16분음표 또는 셋잇단 8분 중 더 잘 맞는 쪽
   const allStarts = parts.flatMap((g) => g.notes.map((n) => n.start));
@@ -107,13 +121,18 @@ export function buildScoreFromNotes(groupsIn, { ts = null, tempo = null, tempos 
     if (drum) part.isDrum = true;
     for (let mi = 0; mi < nMeasures; mi++) part.measures.push({ number: String(mi + 1), attrs: null, tempo: null, directions: [], voices: {} });
     part.measures[0].attrs = {
-      key: { fifths: drum ? 0 : fifths, mode: 'major' }, time: { beats: ts.beats, beatType: ts.beatType },
+      key: { fifths: drum ? 0 : fifths, mode: 'major' }, time: { ...bars[0].time },
       clefs: forceClefs || drum ? (forceClefs || [{ staff: 1, sign: 'percussion' }]) : piano ? [{ staff: 1, sign: 'G', line: 2 }, { staff: 2, sign: 'F', line: 4 }] : [{ staff: 1, sign: avg < 55 ? 'F' : 'G', line: avg < 55 ? 4 : 2 }],
     };
+    // 박자가 바뀌는 마디에 박자표
+    for (let mi = 1; mi < nMeasures; mi++) {
+      const a = bars[mi - 1].time; const b = bars[mi].time;
+      if (a.beats !== b.beats || a.beatType !== b.beatType) part.measures[mi].attrs = { time: { ...b } };
+    }
     if (pi === 0) part.measures[0].tempo = tempo || 120;
     if (pi === 0) for (const t of tempos.slice(1)) {
-      const mi = Math.floor(t.tick / measureLen);
-      if (mi < nMeasures) part.measures[mi].directions.push({ tick: q(t.tick - mi * measureLen), tempo: t.bpm, xml: '' });
+      const mi = barAt(t.tick);
+      if (t.tick < bars[mi].start + bars[mi].len) part.measures[mi].directions.push({ tick: q(t.tick - bars[mi].start), tempo: t.bpm, xml: '' });
     }
     for (let s = 1; s <= staves; s++) {
       const notes = g.notes.filter((n) => !piano || (s === 1 ? n.midi >= 60 : n.midi < 60))
@@ -129,7 +148,7 @@ export function buildScoreFromNotes(groupsIn, { ts = null, tempo = null, tempos 
       });
       const v = String((s - 1) * 4 + 1);
       for (let mi = 0; mi < nMeasures; mi++) {
-        const m0 = mi * measureLen; const m1 = m0 + measureLen;
+        const m0 = bars[mi].start; const m1 = m0 + bars[mi].len;
         const list = [];
         let pos = m0;
         const pushRest = (len) => { if (len > 0) list.push(...M.makeRests(len, s)); };
